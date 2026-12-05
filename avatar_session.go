@@ -51,7 +51,7 @@ type AvatarSession struct {
 	config        *SessionConfig
 	sessionToken  string
 	conn          *websocket.Conn
-	currentReqID  string
+	turnPhase     turnPhase
 	lastReqID     string // tracks the most recent request ID for interrupt
 	connectionID  string
 	audioEncoder  *OggOpusStreamEncoder
@@ -492,7 +492,10 @@ func (s *AvatarSession) sendAudioLocked(audio []byte, end bool) (string, []byte,
 	if s.conn == nil {
 		return "", nil, errors.New("send audio: websocket connection is not established")
 	}
-	if s.currentReqID == "" {
+	if s.turnPhase == turnListening {
+		return "", nil, errors.New("call UserSpeakEnd before sending reply audio")
+	}
+	if s.turnPhase != turnReplying {
 		d, err := s.GetAvatarDetail(context.Background())
 		if err != nil {
 			return "", nil, err
@@ -501,7 +504,7 @@ func (s *AvatarSession) sendAudioLocked(audio []byte, end bool) (string, []byte,
 			return "", nil, err
 		}
 	}
-	reqID := s.currentReqID
+	reqID := s.lastReqID
 	payload := audio
 
 	useInternalEncoder := s.usesInternalOggOpusEncoder()
@@ -546,7 +549,7 @@ func (s *AvatarSession) sendAudioLocked(audio []byte, end bool) (string, []byte,
 	s.recordAudioSentTelemetry(reqID, int64(len(payload)), end)
 
 	if end {
-		s.currentReqID = ""
+		s.turnPhase = turnIdle
 		s.audioEncoder = nil
 	}
 
@@ -585,8 +588,8 @@ func (s *AvatarSession) Interrupt() (string, error) {
 
 	s.finishRequestTelemetry(reqID, "interrupted", nil)
 
-	// Clear current request ID so next SendAudio creates a new one
-	s.currentReqID = ""
+	// The next reply opens a new turn.
+	s.turnPhase = turnIdle
 	s.audioEncoder = nil
 
 	return reqID, nil
@@ -608,7 +611,7 @@ func (s *AvatarSession) Close() error {
 }
 
 func (s *AvatarSession) closeLocked() error {
-	s.currentReqID = ""
+	s.turnPhase = turnIdle
 	s.lastReqID = ""
 	s.audioEncoder = nil
 	s.finishAllRequestTelemetry("session_closed")

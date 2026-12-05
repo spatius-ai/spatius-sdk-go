@@ -134,6 +134,33 @@ func TestV3ReplyLifecycle(t *testing.T) {
 			t.Fatal("accepted invalid expression")
 		}
 	}
+	speak := func() string {
+		t.Helper()
+		id, err := s.UserSpeakStart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if start := read(message.MessageType_MESSAGE_CLIENT_USER_SPEAK_START).GetClientUserSpeakStart(); start.GetReqId() != id {
+			t.Fatal(start)
+		}
+		if _, err := s.SendAudio([]byte("early"), false); err == nil {
+			t.Fatal("accepted audio while listening")
+		}
+		if _, err := s.SetExpression([]Expression{{"calm", 1}}); err == nil {
+			t.Fatal("accepted expression while listening")
+		}
+		if end, err := s.UserSpeakEnd(); err != nil || end != id {
+			t.Fatal(end, err)
+		}
+		if end := read(message.MessageType_MESSAGE_CLIENT_USER_SPEAK_END).GetClientUserSpeakEnd(); end.GetReqId() != id {
+			t.Fatal(end)
+		}
+		return id
+	}
+	if _, err := s.UserSpeakEnd(); err == nil {
+		t.Fatal("accepted unpaired speech end")
+	}
+	spoken := speak()
 	first, err := s.SetExpression([]Expression{{"喜悦", 0}, {"calm", 0.5}})
 	if err != nil {
 		t.Fatal(err)
@@ -142,7 +169,7 @@ func TestV3ReplyLifecycle(t *testing.T) {
 		t.Fatal("accepted duplicate expression")
 	}
 	express := read(message.MessageType_MESSAGE_CLIENT_SET_EXPRESSION).GetClientSetExpression()
-	if express.GetReqId() != first || len(express.Expressions) != 2 || express.Expressions[0].GetLabel() != "喜悦" || express.Expressions[0].GetStrength() != 0 || express.Expressions[1].GetStrength() != 0.5 {
+	if first != spoken || express.GetReqId() != first || len(express.Expressions) != 2 || express.Expressions[0].GetLabel() != "喜悦" || express.Expressions[0].GetStrength() != 0 || express.Expressions[1].GetStrength() != 0.5 {
 		t.Fatal(express)
 	}
 	if id, err := s.SendAudio([]byte("fragment"), false); err != nil || id != first {
@@ -161,6 +188,7 @@ func TestV3ReplyLifecycle(t *testing.T) {
 		t.Fatal("explicit expression fetched detail")
 	}
 
+	spoken = speak()
 	// Two writers can race to open a reply. Exactly one expression precedes both chunks.
 	var wg sync.WaitGroup
 	ids := make(chan string, 2)
@@ -175,7 +203,7 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	}
 	wg.Wait()
 	second := <-ids
-	if second == "" || first == second || <-ids != second {
+	if second != spoken || first == second || <-ids != second {
 		t.Fatal("inconsistent second reply ID")
 	}
 	defaultPacket := read(message.MessageType_MESSAGE_CLIENT_SET_EXPRESSION)
@@ -229,6 +257,28 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	}
 	if m := read(message.MessageType_MESSAGE_CLIENT_AUDIO_INPUT).GetClientAudioInput(); m.GetReqId() != third || !m.GetEnd() {
 		t.Fatal(m)
+	}
+	// A new user turn supersedes a reply still receiving audio.
+	old, err := s.SetExpression([]Expression{{"calm", 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read(message.MessageType_MESSAGE_CLIENT_SET_EXPRESSION)
+	if _, err = s.SendAudio([]byte("partial"), false); err != nil {
+		t.Fatal(err)
+	}
+	read(message.MessageType_MESSAGE_CLIENT_AUDIO_INPUT)
+	fresh, err := s.UserSpeakStart()
+	if err != nil || fresh == old {
+		t.Fatal(fresh, err)
+	}
+	read(message.MessageType_MESSAGE_CLIENT_USER_SPEAK_START)
+	if interrupted, err := s.Interrupt(); err != nil || interrupted != fresh {
+		t.Fatal(interrupted, err)
+	}
+	read(message.MessageType_MESSAGE_CLIENT_INTERRUPT)
+	if _, err := s.UserSpeakEnd(); err == nil {
+		t.Fatal("interrupted listening turn still open")
 	}
 	if lookups.Load() != 1 {
 		t.Fatalf("got %d metadata lookups", lookups.Load())

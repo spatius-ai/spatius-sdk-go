@@ -7,6 +7,58 @@ import (
 	message "github.com/spatius-ai/spatius-sdk-go/proto/generated"
 )
 
+type turnPhase uint8
+
+const (
+	turnIdle turnPhase = iota
+	turnListening
+	turnAwaitingExpression
+	turnReplying
+)
+
+// UserSpeakStart starts a user turn and interrupts any previous reply.
+func (s *AvatarSession) UserSpeakStart() (string, error) {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	if s.conn == nil {
+		return "", errors.New("user speak start: websocket connection is not established")
+	}
+	id, err := GenerateLogID()
+	if err != nil {
+		return "", err
+	}
+	err = s.writeMessage(&message.Message{
+		Type: message.MessageType_MESSAGE_CLIENT_USER_SPEAK_START,
+		Data: &message.Message_ClientUserSpeakStart{ClientUserSpeakStart: &message.ClientUserSpeakStart{ReqId: id}},
+	})
+	if err != nil {
+		return "", err
+	}
+	s.finishRequestTelemetry(s.lastReqID, "superseded", nil)
+	s.lastReqID = id
+	s.turnPhase = turnListening
+	s.audioEncoder = nil
+	return id, nil
+}
+
+// UserSpeakEnd ends the user's speech. The expression and audio share its turn ID.
+func (s *AvatarSession) UserSpeakEnd() (string, error) {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	if s.turnPhase != turnListening {
+		return "", errors.New("UserSpeakEnd must follow UserSpeakStart")
+	}
+	err := s.writeMessage(&message.Message{
+		Type: message.MessageType_MESSAGE_CLIENT_USER_SPEAK_END,
+		Data: &message.Message_ClientUserSpeakEnd{ClientUserSpeakEnd: &message.ClientUserSpeakEnd{ReqId: s.lastReqID}},
+	})
+	if err != nil {
+		return "", err
+	}
+	s.turnPhase = turnAwaitingExpression
+	return s.lastReqID, nil
+}
+
 // Expression selects one of the avatar's emotion labels with a strength from 0 to 1.
 type Expression struct {
 	Label    string
@@ -18,7 +70,10 @@ type Expression struct {
 func (s *AvatarSession) SetExpression(expressions []Expression) (string, error) {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
-	if s.currentReqID != "" {
+	if s.turnPhase == turnListening {
+		return "", errors.New("call UserSpeakEnd before SetExpression")
+	}
+	if s.turnPhase == turnReplying {
 		return "", errors.New("the current reply already has an expression")
 	}
 	return s.startReply(expressions)
@@ -44,19 +99,23 @@ func (s *AvatarSession) startReply(expressions []Expression) (string, error) {
 		seen[e.Label] = true
 		event.Expressions = append(event.Expressions, &message.Expression{Label: e.Label, Strength: e.Strength})
 	}
-	id, err := GenerateLogID()
-	if err != nil {
-		return "", err
+	id := s.lastReqID
+	if s.turnPhase != turnAwaitingExpression {
+		var err error
+		id, err = GenerateLogID()
+		if err != nil {
+			return "", err
+		}
 	}
 	event.ReqId = id
-	err = s.writeMessage(&message.Message{
+	err := s.writeMessage(&message.Message{
 		Type: message.MessageType_MESSAGE_CLIENT_SET_EXPRESSION,
 		Data: &message.Message_ClientSetExpression{ClientSetExpression: event},
 	})
 	if err != nil {
 		return "", err
 	}
-	s.currentReqID = id
+	s.turnPhase = turnReplying
 	s.lastReqID = id
 	return id, nil
 }
