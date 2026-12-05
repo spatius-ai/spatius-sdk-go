@@ -6,7 +6,7 @@
 // - Uses the SDK to make a real request to the avatar service and returns:
 //   - The audio bytes (base64 in JSON)
 //   - The list of base64-encoded protobuf Message binaries received from the service
-//     (typically MESSAGE_SERVER_RESPONSE_ANIMATION, with end=true on the final frame).
+//     (typically MESSAGE_SERVER_RESPONSE_MOTION, with end=true on the final frame).
 //
 // Notes:
 // - This is a *server-side* helper example.

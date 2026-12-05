@@ -14,7 +14,7 @@ func TestHostPortForURL(t *testing.T) {
 		wantErr  bool
 	}{
 		{"https://console.us-west.spatius.ai/v1/console", "console.us-west.spatius.ai", 443, false},
-		{"wss://api.us-west.spatius.ai/v2/driveningress", "api.us-west.spatius.ai", 443, false},
+		{"wss://api.us-west.spatius.ai/v3/driveningress", "api.us-west.spatius.ai", 443, false},
 		{"https://console.test:8443/v1/console", "console.test", 8443, false},
 		{"api.example.com", "api.example.com", 443, false},
 		{"http://127.0.0.1:8080", "127.0.0.1", 8080, false},

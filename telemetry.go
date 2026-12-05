@@ -297,7 +297,7 @@ func addSpanEvent(span trace.Span, name string, attrs map[string]any) {
 	span.AddEvent(name, trace.WithAttributes(telemetryAttributes(attrs)...))
 }
 
-// injectTraceContext returns W3C trace context for a first audio message.
+// injectTraceContext returns W3C trace context for the session handshake.
 func injectTraceContext(span trace.Span) (carrier map[string]string) {
 	if span == nil {
 		return nil
