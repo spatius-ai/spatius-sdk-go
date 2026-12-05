@@ -2,7 +2,6 @@ package spatiussdkgo
 
 import (
 	"errors"
-	"math"
 
 	message "github.com/spatius-ai/spatius-sdk-go/proto/generated"
 )
@@ -59,15 +58,10 @@ func (s *AvatarSession) UserSpeakEnd() (string, error) {
 	return s.lastReqID, nil
 }
 
-// Expression selects one of the avatar's emotion labels with a strength from 0 to 1.
-type Expression struct {
-	Label    string
-	Strength float32
-}
-
-// SetExpression opens a reply with an explicit expression list. The first
-// entry drives the reply and RTC clients receive the full list.
-func (s *AvatarSession) SetExpression(expressions []Expression) (string, error) {
+// SetExpression selects one or more emotion labels for a reply, for example
+// SetExpression("happy"). The first label drives the reply and RTC clients
+// receive all selected labels at strength 1.0.
+func (s *AvatarSession) SetExpression(labels ...string) (string, error) {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	if s.turnPhase == turnListening {
@@ -76,28 +70,25 @@ func (s *AvatarSession) SetExpression(expressions []Expression) (string, error) 
 	if s.turnPhase == turnReplying {
 		return "", errors.New("the current reply already has an expression")
 	}
-	return s.startReply(expressions)
+	return s.startReply(labels...)
 }
 
 // startReply is called with turnMu held. Commit the request ID only after the write succeeds.
-func (s *AvatarSession) startReply(expressions []Expression) (string, error) {
+func (s *AvatarSession) startReply(labels ...string) (string, error) {
 	if s.conn == nil {
 		return "", errors.New("set expression: websocket connection is not established")
 	}
-	if len(expressions) == 0 {
+	if len(labels) == 0 {
 		return "", errors.New("at least one expression is required")
 	}
 	event := &message.ClientSetExpression{}
-	seen := make(map[string]bool, len(expressions))
-	for _, e := range expressions {
-		if e.Label == "" || seen[e.Label] {
+	seen := make(map[string]bool, len(labels))
+	for _, label := range labels {
+		if label == "" || seen[label] {
 			return "", errors.New("expression labels must be nonempty and unique")
 		}
-		if e.Strength < 0 || e.Strength > 1 || math.IsNaN(float64(e.Strength)) {
-			return "", errors.New("expression strength must be finite and between 0 and 1")
-		}
-		seen[e.Label] = true
-		event.Expressions = append(event.Expressions, &message.Expression{Label: e.Label, Strength: e.Strength})
+		seen[label] = true
+		event.Expressions = append(event.Expressions, &message.Expression{Label: label, Strength: 1.0})
 	}
 	id := s.lastReqID
 	if s.turnPhase != turnAwaitingExpression {

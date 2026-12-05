@@ -500,7 +500,7 @@ func (s *AvatarSession) sendAudioLocked(audio []byte, end bool) (string, []byte,
 		if err != nil {
 			return "", nil, err
 		}
-		if _, err = s.startReply([]Expression{{Label: d.DefaultEmotion, Strength: 1}}); err != nil {
+		if _, err = s.startReply(d.DefaultEmotion); err != nil {
 			return "", nil, err
 		}
 	}

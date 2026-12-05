@@ -129,8 +129,8 @@ func TestV3ReplyLifecycle(t *testing.T) {
 		t.Fatalf("incorrect configure: %v", cfg)
 	}
 
-	for _, bad := range [][]Expression{nil, {{"", 1}}, {{"calm", 0}, {"calm", 1}}, {{"calm", float32(math.NaN())}}, {{"calm", 2}}} {
-		if _, err := s.SetExpression(bad); err == nil {
+	for _, bad := range [][]string{nil, {""}, {"calm", "calm"}} {
+		if _, err := s.SetExpression(bad...); err == nil {
 			t.Fatal("accepted invalid expression")
 		}
 	}
@@ -146,7 +146,7 @@ func TestV3ReplyLifecycle(t *testing.T) {
 		if _, err := s.SendAudio([]byte("early"), false); err == nil {
 			t.Fatal("accepted audio while listening")
 		}
-		if _, err := s.SetExpression([]Expression{{"calm", 1}}); err == nil {
+		if _, err := s.SetExpression("calm"); err == nil {
 			t.Fatal("accepted expression while listening")
 		}
 		if end, err := s.UserSpeakEnd(); err != nil || end != id {
@@ -161,15 +161,15 @@ func TestV3ReplyLifecycle(t *testing.T) {
 		t.Fatal("accepted unpaired speech end")
 	}
 	spoken := speak()
-	first, err := s.SetExpression([]Expression{{"喜悦", 0}, {"calm", 0.5}})
+	first, err := s.SetExpression("喜悦", "calm")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetExpression([]Expression{{"calm", 1}}); err == nil {
+	if _, err := s.SetExpression("calm"); err == nil {
 		t.Fatal("accepted duplicate expression")
 	}
 	express := read(message.MessageType_MESSAGE_CLIENT_SET_EXPRESSION).GetClientSetExpression()
-	if first != spoken || express.GetReqId() != first || len(express.Expressions) != 2 || express.Expressions[0].GetLabel() != "喜悦" || express.Expressions[0].GetStrength() != 0 || express.Expressions[1].GetStrength() != 0.5 {
+	if first != spoken || express.GetReqId() != first || len(express.Expressions) != 2 || express.Expressions[0].GetLabel() != "喜悦" || express.Expressions[0].GetStrength() != 1.0 || express.Expressions[1].GetStrength() != 1.0 {
 		t.Fatal(express)
 	}
 	if id, err := s.SendAudio([]byte("fragment"), false); err != nil || id != first {
@@ -259,7 +259,7 @@ func TestV3ReplyLifecycle(t *testing.T) {
 		t.Fatal(m)
 	}
 	// A new user turn supersedes a reply still receiving audio.
-	old, err := s.SetExpression([]Expression{{"calm", 1}})
+	old, err := s.SetExpression("calm")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -22,7 +22,7 @@ Behavioral facts that are easy to get wrong:
 
 - Auth is header-based by default; `WithUseQueryAuth(true)` switches to query-param auth.
 - Egress modes (LiveKit/Agora) stream output to a room/channel instead of the WebSocket; the `TransportFrames` callback is not invoked in egress mode, and `Interrupt` targets the latest reply on every transport.
-- W3C trace context travels in the session handshake. Each reply begins with a set-expression event sharing its request ID with the audio. `SendAudio` uses the avatar's cached default emotion at strength 1 when no expression is supplied.
+- W3C trace context travels in the session handshake. `SetExpression("happy")` accepts emotion labels. Each reply begins with a set-expression event carrying strength 1.0 for every label and sharing its request ID with the audio. `SendAudio` uses the avatar's cached default emotion at strength 1 when no expression is supplied.
 
 ## Build and development commands
 

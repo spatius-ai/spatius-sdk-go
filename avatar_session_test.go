@@ -1141,7 +1141,7 @@ func TestAvatarSessionSendAudioOggOpusPassthroughKeepsPreEncodedBytes(t *testing
 
 	session := NewAvatarSession(WithAudioFormat(AudioFormatOggOpus))
 	session.conn = clientConn
-	if _, err := session.SetExpression([]Expression{{Label: "calm", Strength: 1}}); err != nil {
+	if _, err := session.SetExpression("calm"); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
@@ -1232,7 +1232,7 @@ func TestAvatarSessionSendAudioInternalEncoderOutputsOggOpusAndCallback(t *testi
 		}),
 	)
 	session.conn = clientConn
-	if _, err := session.SetExpression([]Expression{{Label: "calm", Strength: 1}}); err != nil {
+	if _, err := session.SetExpression("calm"); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
@@ -1321,7 +1321,7 @@ func TestAvatarSessionSendAudioInternalEncoderBuffersUntilFrameReady(t *testing.
 		WithOggOpusEncoder(nil),
 	)
 	session.conn = clientConn
-	if _, err := session.SetExpression([]Expression{{Label: "calm", Strength: 1}}); err != nil {
+	if _, err := session.SetExpression("calm"); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
