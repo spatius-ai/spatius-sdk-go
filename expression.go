@@ -2,6 +2,8 @@ package spatiussdkgo
 
 import (
 	"errors"
+	"fmt"
+	"log/slog"
 
 	message "github.com/spatius-ai/spatius-sdk-go/proto/generated"
 )
@@ -15,6 +17,25 @@ const (
 	turnReplying
 )
 
+func (p turnPhase) String() string {
+	switch p {
+	case turnIdle:
+		return "idle"
+	case turnListening:
+		return "listening"
+	case turnAwaitingExpression:
+		return "awaiting_expression"
+	case turnReplying:
+		return "replying"
+	default:
+		return "unknown"
+	}
+}
+
+func (s *AvatarSession) turnOrderError(call, expected string) error {
+	return fmt.Errorf("%s(): state=%s, req_id=%q; %s", call, s.turnPhase, s.lastReqID, expected)
+}
+
 // UserSpeakStart starts a user turn and interrupts any previous reply.
 func (s *AvatarSession) UserSpeakStart() (string, error) {
 	s.turnMu.Lock()
@@ -25,6 +46,9 @@ func (s *AvatarSession) UserSpeakStart() (string, error) {
 	id, err := GenerateLogID()
 	if err != nil {
 		return "", err
+	}
+	if s.turnPhase == turnListening {
+		slog.Warn("UserSpeakStart(): restarting listening; check whether ASR reported speech start twice", "req_id", s.lastReqID)
 	}
 	err = s.writeMessage(&message.Message{
 		Type: message.MessageType_MESSAGE_CLIENT_USER_SPEAK_START,
@@ -45,7 +69,11 @@ func (s *AvatarSession) UserSpeakEnd() (string, error) {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	if s.turnPhase != turnListening {
-		return "", errors.New("UserSpeakEnd must follow UserSpeakStart")
+		expected := "call UserSpeakStart() before ending speech"
+		if s.turnPhase == turnAwaitingExpression {
+			expected = "speech already ended; call SetExpression() or SendAudio()"
+		}
+		return "", s.turnOrderError("UserSpeakEnd", expected)
 	}
 	err := s.writeMessage(&message.Message{
 		Type: message.MessageType_MESSAGE_CLIENT_USER_SPEAK_END,
@@ -65,10 +93,10 @@ func (s *AvatarSession) SetExpression(labels ...string) (string, error) {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	if s.turnPhase == turnListening {
-		return "", errors.New("call UserSpeakEnd before SetExpression")
+		return "", s.turnOrderError("SetExpression", "call UserSpeakEnd() first")
 	}
 	if s.turnPhase == turnReplying {
-		return "", errors.New("the current reply already has an expression")
+		return "", s.turnOrderError("SetExpression", "continue the reply with SendAudio()")
 	}
 	return s.startReply(labels...)
 }

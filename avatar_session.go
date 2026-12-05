@@ -493,7 +493,7 @@ func (s *AvatarSession) sendAudioLocked(audio []byte, end bool) (string, []byte,
 		return "", nil, errors.New("send audio: websocket connection is not established")
 	}
 	if s.turnPhase == turnListening {
-		return "", nil, errors.New("call UserSpeakEnd before sending reply audio")
+		return "", nil, s.turnOrderError("SendAudio", "call UserSpeakEnd() first")
 	}
 	if s.turnPhase != turnReplying {
 		d, err := s.GetAvatarDetail(context.Background())

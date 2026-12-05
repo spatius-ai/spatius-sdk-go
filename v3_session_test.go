@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"log"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -134,6 +137,23 @@ func TestV3ReplyLifecycle(t *testing.T) {
 			t.Fatal("accepted invalid expression")
 		}
 	}
+	var warnings bytes.Buffer
+	oldLogger := slog.Default()
+	oldWriter, oldFlags := log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&warnings, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() {
+		slog.SetDefault(oldLogger)
+		log.SetOutput(oldWriter)
+		log.SetFlags(oldFlags)
+	})
+	checkOrderError := func(err error, fields ...string) {
+		t.Helper()
+		for _, field := range fields {
+			if err == nil || !strings.Contains(err.Error(), field) {
+				t.Fatalf("expected %q in order error, got %v", field, err)
+			}
+		}
+	}
 	speak := func() string {
 		t.Helper()
 		id, err := s.UserSpeakStart()
@@ -143,12 +163,10 @@ func TestV3ReplyLifecycle(t *testing.T) {
 		if start := read(message.MessageType_MESSAGE_CLIENT_USER_SPEAK_START).GetClientUserSpeakStart(); start.GetReqId() != id {
 			t.Fatal(start)
 		}
-		if _, err := s.SendAudio([]byte("early"), false); err == nil {
-			t.Fatal("accepted audio while listening")
-		}
-		if _, err := s.SetExpression("calm"); err == nil {
-			t.Fatal("accepted expression while listening")
-		}
+		_, err = s.SendAudio([]byte("early"), false)
+		checkOrderError(err, "SendAudio()", "state=listening", id, "UserSpeakEnd()")
+		_, err = s.SetExpression("calm")
+		checkOrderError(err, "SetExpression()", "state=listening", id, "UserSpeakEnd()")
 		if end, err := s.UserSpeakEnd(); err != nil || end != id {
 			t.Fatal(end, err)
 		}
@@ -160,7 +178,18 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	if _, err := s.UserSpeakEnd(); err == nil {
 		t.Fatal("accepted unpaired speech end")
 	}
+	replaced, err := s.UserSpeakStart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read(message.MessageType_MESSAGE_CLIENT_USER_SPEAK_START)
 	spoken := speak()
+	if replaced == spoken || !strings.Contains(warnings.String(), "req_id="+replaced) || !strings.Contains(warnings.String(), "ASR") {
+		t.Fatalf("expected warning for replaced req_id %q, got %q", replaced, warnings.String())
+	}
+	warnings.Reset()
+	_, err = s.UserSpeakEnd()
+	checkOrderError(err, "UserSpeakEnd()", "state=awaiting_expression", spoken, "SendAudio()")
 	first, err := s.SetExpression("喜悦", "calm")
 	if err != nil {
 		t.Fatal(err)
@@ -273,6 +302,9 @@ func TestV3ReplyLifecycle(t *testing.T) {
 		t.Fatal(fresh, err)
 	}
 	read(message.MessageType_MESSAGE_CLIENT_USER_SPEAK_START)
+	if warnings.Len() != 0 {
+		t.Fatalf("unexpected warning during normal turns or barge-in: %s", warnings.String())
+	}
 	if interrupted, err := s.Interrupt(); err != nil || interrupted != fresh {
 		t.Fatal(interrupted, err)
 	}
