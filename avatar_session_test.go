@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -148,7 +147,7 @@ func TestAvatarSessionStartSuccess(t *testing.T) {
 		}
 		serverConn = conn
 
-		// v2 handshake: read ClientConfigureSession, send ServerConfirmSession
+		// v3 handshake: read ClientConfigureSession, send ServerConfirmSession
 		go func() {
 			messageType, payload, err := conn.ReadMessage()
 			if err != nil {
@@ -239,7 +238,7 @@ func TestAvatarSessionStartMissingToken(t *testing.T) {
 
 func TestAvatarSessionStartDialFailure(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		http.Error(w, "Session token expired", http.StatusUnauthorized)
 	}))
 	defer server.Close()
 
@@ -254,7 +253,7 @@ func TestAvatarSessionStartDialFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected Start to return error on dial failure")
 	}
-	// v2 maps 401 to sessionTokenExpired error code
+	// HTTP 401 maps to sessionTokenExpired error code
 	if !strings.Contains(err.Error(), "sessionTokenExpired") {
 		t.Fatalf("expected error to include sessionTokenExpired code, got %v", err)
 	}
@@ -523,7 +522,7 @@ func TestAvatarSessionStartWithQueryAuth(t *testing.T) {
 		}
 		serverConn = conn
 
-		// v2 handshake
+		// v3 handshake
 		go func() {
 			messageType, _, err := conn.ReadMessage()
 			if err != nil || messageType != websocket.BinaryMessage {
@@ -575,13 +574,12 @@ func TestAvatarSessionStartWithQueryAuth(t *testing.T) {
 	_ = session.Close()
 }
 
-func TestAvatarSessionStartWithLiveKitEgress(t *testing.T) {
+func TestAvatarSessionStartWithLiveKitTransport(t *testing.T) {
 	upgrader := websocket.Upgrader{
 		CheckOrigin: func(r *http.Request) bool { return true },
 	}
 
-	var receivedEgressConfig *message.LiveKitEgressConfig
-	var receivedEgressType message.EgressType
+	var receivedEgressConfig *message.LiveKitTransportConfig
 	var serverConn *websocket.Conn
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -591,7 +589,7 @@ func TestAvatarSessionStartWithLiveKitEgress(t *testing.T) {
 		}
 		serverConn = conn
 
-		// v2 handshake - read ClientConfigureSession and extract egress config
+		// v3 handshake - read ClientConfigureSession and extract egress config
 		go func() {
 			messageType, payload, err := conn.ReadMessage()
 			if err != nil || messageType != websocket.BinaryMessage {
@@ -606,8 +604,8 @@ func TestAvatarSessionStartWithLiveKitEgress(t *testing.T) {
 			if envelope.GetType() == message.MessageType_MESSAGE_CLIENT_CONFIGURE_SESSION {
 				clientConfig := envelope.GetClientConfigureSession()
 				if clientConfig != nil {
-					receivedEgressType = clientConfig.GetEgressType()
-					receivedEgressConfig = clientConfig.GetLivekitEgress()
+
+					receivedEgressConfig = clientConfig.GetTransport().GetLivekit()
 				}
 			}
 
@@ -633,11 +631,10 @@ func TestAvatarSessionStartWithLiveKitEgress(t *testing.T) {
 	session := NewAvatarSession(
 		WithAvatarID("avatar-123"),
 		WithAppID("app-123"),
-		WithLiveKitEgress(&LiveKitEgressConfig{
+		WithTransport(&LiveKitTransportConfig{
 			URL:             "wss://livekit.example.com",
-			APIToken:        "lk-token",
-			RoomName:        "test-room",
-			PublisherID:     "publisher-123",
+			Token:           "lk-token",
+			AgentIdentity:   "agent",
 			ExtraAttributes: map[string]string{"role": "avatar", "region": "us-west"},
 			IdleTimeout:     120,
 		}),
@@ -650,23 +647,17 @@ func TestAvatarSessionStartWithLiveKitEgress(t *testing.T) {
 		t.Fatalf("Start returned error: %v", err)
 	}
 
-	if receivedEgressType != message.EgressType_EGRESS_TYPE_LIVEKIT {
-		t.Fatalf("expected egress_type to be EGRESS_TYPE_LIVEKIT, got %v", receivedEgressType)
-	}
 	if receivedEgressConfig == nil {
 		t.Fatal("expected livekit_egress config to be set")
 	}
 	if receivedEgressConfig.GetUrl() != "wss://livekit.example.com" {
 		t.Fatalf("expected livekit_egress.url to be 'wss://livekit.example.com', got %q", receivedEgressConfig.GetUrl())
 	}
-	if receivedEgressConfig.GetApiToken() != "lk-token" {
-		t.Fatalf("expected livekit_egress.api_token to be 'lk-token', got %q", receivedEgressConfig.GetApiToken())
+	if receivedEgressConfig.GetToken() != "lk-token" {
+		t.Fatalf("expected livekit_egress.api_token to be 'lk-token', got %q", receivedEgressConfig.GetToken())
 	}
-	if receivedEgressConfig.GetRoomName() != "test-room" {
-		t.Fatalf("expected livekit_egress.room_name to be 'test-room', got %q", receivedEgressConfig.GetRoomName())
-	}
-	if receivedEgressConfig.GetPublisherId() != "publisher-123" {
-		t.Fatalf("expected livekit_egress.publisher_id to be 'publisher-123', got %q", receivedEgressConfig.GetPublisherId())
+	if receivedEgressConfig.GetAgentIdentity() != "agent" {
+		t.Fatal("missing agent identity")
 	}
 	if receivedEgressConfig.GetExtraAttributes()["role"] != "avatar" {
 		t.Fatalf("expected livekit_egress.extra_attributes.role to be 'avatar', got %q", receivedEgressConfig.GetExtraAttributes()["role"])
@@ -759,90 +750,6 @@ func TestAvatarSessionStartSendsExtraParams(t *testing.T) {
 	}
 
 	_ = session.Close()
-}
-
-func TestAvatarSessionSendAudioTraceContextOnlyOnFirstChunk(t *testing.T) {
-	enableTestTelemetry(t, dummyTelemetryServer(t))
-
-	upgrader := websocket.Upgrader{
-		CheckOrigin: func(r *http.Request) bool { return true },
-	}
-
-	serverConnCh := make(chan *websocket.Conn, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-		serverConnCh <- conn
-	}))
-	defer server.Close()
-
-	wsURL := strings.Replace(server.URL, "http", "ws", 1)
-	clientConn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	if err != nil {
-		t.Fatalf("failed to dial websocket server: %v", err)
-	}
-	defer clientConn.Close() // nolint:errcheck
-
-	session := NewAvatarSession(
-		WithAppID("app-1"),
-		WithAvatarID("avatar-1"),
-		WithConsoleEndpointURL("https://console.example.com"),
-		WithIngressEndpointURL("wss://api.example.com"),
-	)
-	session.conn = clientConn
-
-	serverConn := <-serverConnCh
-	defer serverConn.Close() // nolint:errcheck
-
-	received := make(chan *message.ClientAudioInput, 2)
-	go func() {
-		for i := 0; i < 2; i++ {
-			messageType, payload, err := serverConn.ReadMessage()
-			if err != nil || messageType != websocket.BinaryMessage {
-				return
-			}
-			var envelope message.Message
-			if err := proto.Unmarshal(payload, &envelope); err != nil {
-				return
-			}
-			received <- envelope.GetClientAudioInput()
-		}
-	}()
-
-	reqID, err := session.SendAudio([]byte("first"), false)
-	if err != nil {
-		t.Fatalf("SendAudio returned error: %v", err)
-	}
-	if _, err := session.SendAudio([]byte("second"), true); err != nil {
-		t.Fatalf("SendAudio returned error: %v", err)
-	}
-
-	first := <-received
-	second := <-received
-
-	if first.GetReqId() != reqID {
-		t.Fatalf("expected req id %q, got %q", reqID, first.GetReqId())
-	}
-	traceparent := first.GetTraceContext().GetTraceparent()
-	matched, _ := regexp.MatchString(`^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$`, traceparent)
-	if !matched {
-		t.Fatalf("expected W3C traceparent on the first chunk, got %q", traceparent)
-	}
-	if second.GetTraceContext() != nil {
-		t.Fatal("expected later chunks to omit trace_context")
-	}
-
-	// The server has not sent animation frames yet; closing the session must
-	// finish the in-flight request telemetry.
-	_ = session.Close()
-	session.telemetryMu.Lock()
-	remaining := len(session.requestTelemetry)
-	session.telemetryMu.Unlock()
-	if remaining != 0 {
-		t.Fatalf("expected request telemetry to be finished, %d entries remain", remaining)
-	}
 }
 
 func TestAvatarSessionStartWithOggOpusAudioFormat(t *testing.T) {
@@ -939,7 +846,7 @@ func TestAvatarSessionStartHandshakeServerError(t *testing.T) {
 				ServerError: &message.ServerError{
 					ConnectionId: "conn-123",
 					ReqId:        "req-456",
-					Code:         400,
+					Code:         3,
 					Message:      "invalid configuration",
 				},
 			},
@@ -967,8 +874,8 @@ func TestAvatarSessionStartHandshakeServerError(t *testing.T) {
 	if sdkErr.Code != ErrorCodeInvalidRequest {
 		t.Fatalf("expected invalidRequest code, got %q", sdkErr.Code)
 	}
-	if sdkErr.ServerCode != "400" {
-		t.Fatalf("expected server code 400, got %q", sdkErr.ServerCode)
+	if sdkErr.ServerCode != "3" {
+		t.Fatalf("expected server code 3, got %q", sdkErr.ServerCode)
 	}
 	if sdkErr.Message != "invalid configuration" {
 		t.Fatalf("expected error message, got %q", sdkErr.Message)
@@ -1234,6 +1141,10 @@ func TestAvatarSessionSendAudioOggOpusPassthroughKeepsPreEncodedBytes(t *testing
 
 	session := NewAvatarSession(WithAudioFormat(AudioFormatOggOpus))
 	session.conn = clientConn
+	session.detail = &AvatarDetail{AvailableEmotions: []string{"calm"}, DefaultEmotion: "calm"}
+	if _, err := session.SetExpression("calm"); err != nil {
+		t.Fatal(err)
+	}
 	defer func() {
 		if err := session.Close(); err != nil {
 			t.Fatalf("failed to close session: %v", err)
@@ -1241,6 +1152,9 @@ func TestAvatarSessionSendAudioOggOpusPassthroughKeepsPreEncodedBytes(t *testing
 	}()
 
 	serverConn := <-serverConnCh
+	if _, _, err := serverConn.ReadMessage(); err != nil {
+		t.Fatal(err)
+	} // expression precedes the encoded stream
 	defer serverConn.Close() // nolint:errcheck
 
 	received := make(chan *message.ClientAudioInput, 1)
@@ -1319,6 +1233,10 @@ func TestAvatarSessionSendAudioInternalEncoderOutputsOggOpusAndCallback(t *testi
 		}),
 	)
 	session.conn = clientConn
+	session.detail = &AvatarDetail{AvailableEmotions: []string{"calm"}, DefaultEmotion: "calm"}
+	if _, err := session.SetExpression("calm"); err != nil {
+		t.Fatal(err)
+	}
 	defer func() {
 		if err := session.Close(); err != nil {
 			t.Fatalf("failed to close session: %v", err)
@@ -1326,6 +1244,9 @@ func TestAvatarSessionSendAudioInternalEncoderOutputsOggOpusAndCallback(t *testi
 	}()
 
 	serverConn := <-serverConnCh
+	if _, _, err := serverConn.ReadMessage(); err != nil {
+		t.Fatal(err)
+	} // expression precedes the encoded stream
 	defer serverConn.Close() // nolint:errcheck
 
 	received := make(chan *message.ClientAudioInput, 1)
@@ -1402,6 +1323,10 @@ func TestAvatarSessionSendAudioInternalEncoderBuffersUntilFrameReady(t *testing.
 		WithOggOpusEncoder(nil),
 	)
 	session.conn = clientConn
+	session.detail = &AvatarDetail{AvailableEmotions: []string{"calm"}, DefaultEmotion: "calm"}
+	if _, err := session.SetExpression("calm"); err != nil {
+		t.Fatal(err)
+	}
 	defer func() {
 		if err := session.Close(); err != nil {
 			t.Fatalf("failed to close session: %v", err)
@@ -1409,6 +1334,9 @@ func TestAvatarSessionSendAudioInternalEncoderBuffersUntilFrameReady(t *testing.
 	}()
 
 	serverConn := <-serverConnCh
+	if _, _, err := serverConn.ReadMessage(); err != nil {
+		t.Fatal(err)
+	} // expression precedes the encoded stream
 	defer serverConn.Close() // nolint:errcheck
 
 	received := make(chan *message.ClientAudioInput, 2)
@@ -1554,8 +1482,8 @@ func TestReadLoopServerError(t *testing.T) {
 		if !errors.As(err, &sdkErr) {
 			t.Fatalf("expected AvatarSDKError, got %T", err)
 		}
-		if sdkErr.Code != ErrorCodeUnknown {
-			t.Fatalf("expected unknown code, got %q", sdkErr.Code)
+		if sdkErr.Code != ErrorCodeServerError {
+			t.Fatalf("expected server error code, got %q", sdkErr.Code)
 		}
 		if sdkErr.Message != "internal server error" {
 			t.Fatalf("expected error message to contain server detail, got %q", sdkErr.Message)
@@ -1690,9 +1618,9 @@ func TestReadLoopAnimationFrame(t *testing.T) {
 		// Send animation frames
 		for i := 0; i < 2; i++ {
 			animMsg := &message.Message{
-				Type: message.MessageType_MESSAGE_SERVER_RESPONSE_ANIMATION,
-				Data: &message.Message_ServerResponseAnimation{
-					ServerResponseAnimation: &message.ServerResponseAnimation{
+				Type: message.MessageType_MESSAGE_SERVER_RESPONSE_MOTION,
+				Data: &message.Message_ServerResponseMotion{
+					ServerResponseMotion: &message.ServerResponseMotion{
 						ConnectionId: "conn-123",
 						ReqId:        "req-456",
 						End:          i == 1,
@@ -1816,6 +1744,7 @@ func TestReqIDGeneration(t *testing.T) {
 
 	session := NewAvatarSession()
 	session.conn = clientConn
+	session.detail = &AvatarDetail{AvailableEmotions: []string{"calm"}, DefaultEmotion: "calm"}
 	defer func() {
 		if err := session.Close(); err != nil {
 			t.Fatalf("failed to close session: %v", err)

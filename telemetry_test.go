@@ -202,12 +202,11 @@ func TestSessionRequestTelemetryLifecycle(t *testing.T) {
 		WithIngressEndpointURL("wss://api.example.com"),
 	)
 
-	traceContext := session.startRequestTelemetry("req-1")
-	if traceContext["traceparent"] == "" {
-		t.Fatal("expected traceparent for the first audio message")
-	}
-	if again := session.startRequestTelemetry("req-1"); again != nil {
-		t.Fatal("expected no trace context for a duplicate req_id")
+	session.startRequestTelemetry("req-1")
+	first := session.requestTelemetry["req-1"]
+	session.startRequestTelemetry("req-1")
+	if first == nil || session.requestTelemetry["req-1"] != first {
+		t.Fatal("expected one span per reply")
 	}
 
 	session.recordAudioSentTelemetry("req-1", 5, false)

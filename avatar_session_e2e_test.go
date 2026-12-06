@@ -2,6 +2,8 @@ package spatiussdkgo
 
 import (
 	"context"
+	message "github.com/spatius-ai/spatius-sdk-go/proto/generated"
+	"google.golang.org/protobuf/proto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,29 +97,36 @@ func TestAvatarSessionEndToEnd(t *testing.T) {
 	ingressEndpoint := envOrSkip(t, "AVATAR_INGRESS_ENDPOINT")
 	avatarID := envOrSkip(t, "AVATAR_SESSION_AVATAR_ID")
 
-	audioPath := filepath.Join("tests", "fixtures", "audio", "audio.pcm")
+	audioPath := filepath.Join("tests", "fixtures", "audio", "audio_16000.pcm")
 	audioData, err := os.ReadFile(audioPath)
 	if err != nil {
 		t.Fatalf("read audio fixture %q: %v", audioPath, err)
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	frames := make(chan []byte, 32)
+	failures := make(chan error, 1)
 	session := NewAvatarSession(
 		WithAPIKey(apiKey),
 		WithAppID(appID),
 		WithConsoleEndpointURL(consoleEndpoint),
 		WithIngressEndpointURL(ingressEndpoint),
 		WithAvatarID(avatarID),
-		WithExpireAt(time.Now().Add(5*time.Second).UTC()),
+		WithExpireAt(time.Now().Add(5*time.Minute).UTC()),
 		WithTransportFrames(func(data []byte, end bool) {
-			t.Logf("received transport frame of %d bytes, end: %v", len(data), end)
+			select {
+			case frames <- data:
+			case <-ctx.Done():
+			}
 		}),
 		WithOnError(func(err error) {
-			t.Logf("received error: %v", err)
+			select {
+			case failures <- err:
+			default:
+			}
 		}),
 	)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
 
 	if err := session.Init(ctx); err != nil {
 		t.Fatalf("Init failed: %v", err)
@@ -149,7 +158,31 @@ func TestAvatarSessionEndToEnd(t *testing.T) {
 	}
 	t.Logf("sent audio with request id %q", reqID)
 
-	<-ctx.Done()
+	n := 0
+	for {
+		select {
+		case data := <-frames:
+			var envelope message.Message
+			if err := proto.Unmarshal(data, &envelope); err != nil {
+				t.Fatal(err)
+			}
+			motion := envelope.GetServerResponseMotion()
+			if motion == nil || motion.GetReqId() != reqID || motion.GetConnectionId() != connectionID || motion.GetAvatarId() != avatarID {
+				t.Fatal("motion metadata does not match the request")
+			}
+			n += len(motion.GetAnimation().GetKeyframes())
+			if motion.GetEnd() {
+				if n == 0 {
+					t.Fatal("empty motion reply")
+				}
+				return
+			}
+		case err := <-failures:
+			t.Fatal(err)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for final motion")
+		}
+	}
 }
 
 func envOrSkip(t *testing.T, key string) string {

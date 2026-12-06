@@ -4,12 +4,13 @@ Guidance for coding agents working in this repository.
 
 ## What this repo is
 
-Go SDK for WebSocket-based avatar sessions, published as `github.com/spatius-ai/spatius-sdk-go`. Clients stream audio to the backend and receive animation frames back. The wire protocol is protobuf (`proto/message.proto`).
+Go SDK for WebSocket-based avatar sessions, published as `github.com/spatius-ai/spatius-sdk-go`. Clients stream audio to the backend and receive V3 motion messages back. The wire protocol is protobuf (`proto/message.proto`).
 
 ## Layout
 
-- `avatar_session.go` — `AvatarSession`: session-token HTTP exchange, WebSocket handshake (v2 protocol), audio send, frame receive loop. Session flow: `NewAvatarSession(...)` → `Init(ctx)` → `Start(ctx)` → `SendAudio(...)` → `Close()`.
-- `session_config.go` — `SessionConfig`, LiveKit/Agora egress configs, functional options (`WithAPIKey`, `WithAvatarID`, etc.).
+- `avatar_session.go` — `AvatarSession`: session-token HTTP exchange, WebSocket handshake (v3 protocol), audio send, frame receive loop. Session flow: `NewAvatarSession(...)` → `Init(ctx)` → `Start(ctx)` → `SendAudio(...)` → `Close()`.
+- `session_config.go` — `SessionConfig`, functional options (`WithAPIKey`, `WithAvatarID`, etc.).
+- `transport.go`, `expression.go`, `avatar_detail.go` — motion destinations, per-reply expressions, and cached avatar metadata.
 - `bootstrap.go` — resolves `region="auto"` via the global bootstrap API; process-wide 5-minute cache, never fails.
 - `net.go` — process-wide TLS config and HTTP transport shared by HTTP and WebSocket connections.
 - `prewarm.go`, `token_cache.go` — optional warm-up (region resolution, TLS, session token) ahead of session dispatch.
@@ -20,8 +21,8 @@ Go SDK for WebSocket-based avatar sessions, published as `github.com/spatius-ai/
 Behavioral facts that are easy to get wrong:
 
 - Auth is header-based by default; `WithUseQueryAuth(true)` switches to query-param auth.
-- Egress modes (LiveKit/Agora) stream output to a room/channel instead of the WebSocket; the `TransportFrames` callback is not invoked in egress mode, and `Interrupt` only works there.
-- The first audio message per request carries W3C trace context; later chunks omit it.
+- Egress modes (LiveKit/Agora) stream output to a room/channel instead of the WebSocket; the `TransportFrames` callback is not invoked in egress mode, and `Interrupt` targets the latest reply on every transport.
+- W3C trace context travels in the session handshake. `SetExpression("happy")` accepts emotion labels. Each reply begins with a set-expression event carrying strength 1.0 for every label and sharing its request ID with the audio. `SendAudio` uses the avatar's cached default emotion at strength 1 when no expression is supplied.
 
 ## Build and development commands
 

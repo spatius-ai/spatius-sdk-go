@@ -47,7 +47,7 @@ func TestPrewarmResolvesAndCachesAutoRegion(t *testing.T) {
 	if result.ConsoleEndpointURL != "https://console.eu-central.spatius.ai/v1/console" {
 		t.Fatalf("unexpected console endpoint URL: %q", result.ConsoleEndpointURL)
 	}
-	if result.IngressEndpointURL != "wss://api.eu-central.spatius.ai/v2/driveningress" {
+	if result.IngressEndpointURL != "wss://api.eu-central.spatius.ai/v3/driveningress" {
 		t.Fatalf("unexpected ingress endpoint URL: %q", result.IngressEndpointURL)
 	}
 	if result.SessionTokenPrefetched {
@@ -115,8 +115,19 @@ func TestPrewarmSessionTokenPrefetchConsumedByInit(t *testing.T) {
 	clearBootstrapRegionCache(t)
 	clearSessionTokenCacheForTest(t)
 
-	var tokenCalls atomic.Int32
+	var tokenCalls, detailCalls atomic.Int32
 	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v3/avatar/avatar" {
+			if r.Header.Get("X-Session-Key") != "tok-prefetched" {
+				t.Error("detail request did not use the prefetched token")
+			}
+			if detailCalls.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(AvatarDetail{DefaultEmotion: "happy", AvailableEmotions: []string{"happy"}})
+			return
+		}
 		tokenCalls.Add(1)
 		if r.URL.Path != sessionTokenPath {
 			t.Errorf("expected session token path %s, got %s", sessionTokenPath, r.URL.Path)
@@ -144,10 +155,19 @@ func TestPrewarmSessionTokenPrefetchConsumedByInit(t *testing.T) {
 	session := NewAvatarSession(
 		WithAPIKey("api"),
 		WithAppID("app-1"),
+		WithAvatarID("avatar"),
 		WithConsoleEndpointURL(tokenServer.URL),
+		WithIngressEndpointURL(tokenServer.URL+"/v3/driveningress"),
 	)
+	if err := session.Init(context.Background()); err == nil || session.sessionToken != "" {
+		t.Fatalf("expected failed Init on metadata error, got %v", err)
+	}
 	if err := session.Init(context.Background()); err != nil {
 		t.Fatalf("init returned error: %v", err)
+	}
+	detail, err := session.GetAvatarDetail(context.Background())
+	if err != nil || detail.DefaultEmotion != "happy" || detailCalls.Load() != 2 {
+		t.Fatalf("expected cached detail after retry, got %+v, %v (%d lookups)", detail, err, detailCalls.Load())
 	}
 	if session.sessionToken != "tok-prefetched" {
 		t.Fatalf("expected prefetched session token, got %q", session.sessionToken)
@@ -207,7 +227,7 @@ func TestPrewarmExplicitEndpointsSkipRegionResolution(t *testing.T) {
 
 	result := Prewarm(context.Background(), "app-1",
 		WithPrewarmEndpointURLs("https://console.example.com/v1/console",
-			"wss://api.example.com/v2/driveningress"),
+			"wss://api.example.com/v3/driveningress"),
 		WithPrewarmTLSWarmup(false),
 	)
 
@@ -217,7 +237,7 @@ func TestPrewarmExplicitEndpointsSkipRegionResolution(t *testing.T) {
 	if result.ConsoleEndpointURL != "https://console.example.com/v1/console" {
 		t.Fatalf("unexpected console endpoint URL: %q", result.ConsoleEndpointURL)
 	}
-	if result.IngressEndpointURL != "wss://api.example.com/v2/driveningress" {
+	if result.IngressEndpointURL != "wss://api.example.com/v3/driveningress" {
 		t.Fatalf("unexpected ingress endpoint URL: %q", result.IngressEndpointURL)
 	}
 }
