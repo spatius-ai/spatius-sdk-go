@@ -87,7 +87,7 @@ func (s *AvatarSession) Config() SessionConfig {
 	return *s.config
 }
 
-// Init exchanges configuration credentials for a session token against the console API.
+// Init obtains a session token and caches metadata for the configured avatar.
 // It first resolves the ingress region (when set to "auto") via the global
 // bootstrap API and composes the endpoint URLs from the result.
 func (s *AvatarSession) Init(ctx context.Context) error {
@@ -131,7 +131,7 @@ func (s *AvatarSession) finishInitTelemetry(span trace.Span, startedAt time.Time
 // init exchanges configuration credentials for a session token from the
 // console API, reusing a token prefetched by Prewarm when one is cached. The
 // returned indicator is true when the token came from the warm cache, false
-// when it was fetched, and nil when init failed.
+// when it was fetched, and nil when token acquisition failed.
 func (s *AvatarSession) init(ctx context.Context) (*bool, error) {
 	cfg := s.config
 	if cfg.APIKey == "" {
@@ -144,17 +144,22 @@ func (s *AvatarSession) init(ctx context.Context) (*bool, error) {
 		return nil, errors.New("init avatar session: missing expireAt")
 	}
 
-	if cached := cachedSessionTokenFor(cfg.APIKey, cfg.AppID, cfg.ConsoleEndpointURL); cached != "" {
-		s.sessionToken = cached
-		return boolPtr(true), nil
+	token := cachedSessionTokenFor(cfg.APIKey, cfg.AppID, cfg.ConsoleEndpointURL)
+	cacheHit := token != ""
+	if !cacheHit {
+		var err error
+		token, err = fetchSessionToken(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
 	}
-
-	sessionToken, err := fetchSessionToken(ctx, cfg)
-	if err != nil {
-		return nil, err
+	if cfg.AvatarID != "" {
+		if _, err := s.loadAvatarDetail(ctx, token); err != nil {
+			return &cacheHit, err
+		}
 	}
-	s.sessionToken = sessionToken
-	return boolPtr(false), nil
+	s.sessionToken = token
+	return &cacheHit, nil
 }
 
 // fetchSessionToken exchanges configuration credentials for a session token

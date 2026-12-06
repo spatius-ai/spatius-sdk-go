@@ -106,6 +106,9 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	if err := s.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if lookups.Load() != 1 {
+		t.Fatal("expected one avatar detail request during Init")
+	}
 	id, err := s.Start(ctx)
 	if err != nil || id != "v3" {
 		t.Fatalf("start: %q %v", id, err)
@@ -190,7 +193,7 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	warnings.Reset()
 	_, err = s.UserSpeakEnd()
 	checkOrderError(err, "UserSpeakEnd()", "state=awaiting_expression", spoken, "SendAudio()")
-	if lookups.Load() != 0 {
+	if lookups.Load() != 1 {
 		t.Fatal("invalid call order or malformed labels fetched avatar detail")
 	}
 	_, err = s.SetExpression("喜悦", "Calm")

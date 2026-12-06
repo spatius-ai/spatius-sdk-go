@@ -19,12 +19,16 @@ type AvatarDetail struct {
 	DefaultEmotion    string   `json:"defaultEmotion"`
 }
 
-// GetAvatarDetail fetches expression metadata after Init. Successful lookups
-// are cached per session. Each caller owns its returned slice.
+// GetAvatarDetail returns the avatar metadata cached during Init.
+// Each caller owns its returned slice.
 func (s *AvatarSession) GetAvatarDetail(ctx context.Context) (AvatarDetail, error) {
 	if s == nil || s.config == nil {
 		return AvatarDetail{}, errors.New("avatar detail: session not initialized")
 	}
+	return s.loadAvatarDetail(ctx, s.sessionToken)
+}
+
+func (s *AvatarSession) loadAvatarDetail(ctx context.Context, token string) (AvatarDetail, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return AvatarDetail{}, err
@@ -47,7 +51,7 @@ func (s *AvatarSession) GetAvatarDetail(ctx context.Context) (AvatarDetail, erro
 		}
 		s.detailLoading = make(chan struct{})
 		s.detailMu.Unlock()
-		d, err := s.fetchAvatarDetail(ctx)
+		d, err := s.fetchAvatarDetail(ctx, token)
 		s.detailMu.Lock()
 		if err == nil {
 			s.detail = &d
@@ -61,10 +65,10 @@ func (s *AvatarSession) GetAvatarDetail(ctx context.Context) (AvatarDetail, erro
 	}
 }
 
-func (s *AvatarSession) fetchAvatarDetail(ctx context.Context) (AvatarDetail, error) {
+func (s *AvatarSession) fetchAvatarDetail(ctx context.Context, token string) (AvatarDetail, error) {
 	var d AvatarDetail
 	cfg := s.config
-	if s.sessionToken == "" || cfg.AppID == "" || cfg.AvatarID == "" {
+	if token == "" || cfg.AppID == "" || cfg.AvatarID == "" {
 		return d, errors.New("avatar detail requires an initialized session, app ID and avatar ID")
 	}
 	u, err := url.Parse(cfg.IngressEndpointURL)
@@ -99,7 +103,7 @@ func (s *AvatarSession) fetchAvatarDetail(ctx context.Context) (AvatarDetail, er
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-App-ID", cfg.AppID)
-	req.Header.Set("X-Session-Key", s.sessionToken)
+	req.Header.Set("X-Session-Key", token)
 	client := http.Client{Transport: sharedHTTPTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
