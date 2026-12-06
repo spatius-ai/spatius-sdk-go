@@ -190,6 +190,18 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	warnings.Reset()
 	_, err = s.UserSpeakEnd()
 	checkOrderError(err, "UserSpeakEnd()", "state=awaiting_expression", spoken, "SendAudio()")
+	if lookups.Load() != 0 {
+		t.Fatal("invalid call order or malformed labels fetched avatar detail")
+	}
+	_, err = s.SetExpression("喜悦", "Calm")
+	if err == nil {
+		t.Fatal("accepted unsupported emotion")
+	}
+	for _, value := range []string{"Calm", "avatar", "喜悦", "calm"} {
+		if !strings.Contains(err.Error(), value) {
+			t.Fatalf("missing %q in unsupported emotion error: %v", value, err)
+		}
+	}
 	first, err := s.SetExpression("喜悦", "calm")
 	if err != nil {
 		t.Fatal(err)
@@ -213,8 +225,8 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	if interrupt := read(message.MessageType_MESSAGE_CLIENT_INTERRUPT).GetClientInterrupt(); interrupt.GetReqId() != first {
 		t.Fatal(interrupt)
 	}
-	if lookups.Load() != 0 {
-		t.Fatal("explicit expression fetched detail")
+	if lookups.Load() != 1 {
+		t.Fatal("explicit expressions should share the cached avatar detail")
 	}
 
 	spoken = speak()

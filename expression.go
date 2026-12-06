@@ -1,9 +1,11 @@
 package spatiussdkgo
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	message "github.com/spatius-ai/spatius-sdk-go/proto/generated"
 )
@@ -88,7 +90,8 @@ func (s *AvatarSession) UserSpeakEnd() (string, error) {
 
 // SetExpression selects one or more emotion labels for a reply, for example
 // SetExpression("happy"). The first label drives the reply and RTC clients
-// receive all selected labels at strength 1.0.
+// receive all selected labels at strength 1.0. Unsupported labels return an
+// error before the reply starts.
 func (s *AvatarSession) SetExpression(labels ...string) (string, error) {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
@@ -98,24 +101,35 @@ func (s *AvatarSession) SetExpression(labels ...string) (string, error) {
 	if s.turnPhase == turnReplying {
 		return "", s.turnOrderError("SetExpression", "continue the reply with SendAudio()")
 	}
-	return s.startReply(labels...)
-}
-
-// startReply is called with turnMu held. Commit the request ID only after the write succeeds.
-func (s *AvatarSession) startReply(labels ...string) (string, error) {
 	if s.conn == nil {
 		return "", errors.New("set expression: websocket connection is not established")
 	}
 	if len(labels) == 0 {
 		return "", errors.New("at least one expression is required")
 	}
-	event := &message.ClientSetExpression{}
 	seen := make(map[string]bool, len(labels))
 	for _, label := range labels {
 		if label == "" || seen[label] {
 			return "", errors.New("expression labels must be nonempty and unique")
 		}
 		seen[label] = true
+	}
+	detail, err := s.GetAvatarDetail(context.Background())
+	if err != nil {
+		return "", err
+	}
+	for _, label := range labels {
+		if !slices.Contains(detail.AvailableEmotions, label) {
+			return "", fmt.Errorf("SetExpression(): unsupported emotion %q for avatar %q; available emotions: %q", label, s.config.AvatarID, detail.AvailableEmotions)
+		}
+	}
+	return s.startReply(labels...)
+}
+
+// startReply is called with turnMu held and validated labels.
+func (s *AvatarSession) startReply(labels ...string) (string, error) {
+	event := &message.ClientSetExpression{}
+	for _, label := range labels {
 		event.Expressions = append(event.Expressions, &message.Expression{Label: label, Strength: 1.0})
 	}
 	id := s.lastReqID
