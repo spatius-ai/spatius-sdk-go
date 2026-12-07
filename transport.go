@@ -70,19 +70,49 @@ func (c *AgoraTransportConfig) wireConfig() (*message.TransportConfig, error) {
 	return &message.TransportConfig{Destination: &message.TransportConfig_Agora{Agora: agora}}, nil
 }
 
-// TRTCTransportConfig publishes to a TRTC room. Pass it as ModelConfig.Transport
-// with either Prism (V2 egress) or Spectrum (V3 transport).
+// TRTC roles and scenes use the public TRTC SDK values.
+const (
+	TRTCRoleAnchor         int32 = 20
+	TRTCRoleAudience       int32 = 21
+	TRTCSceneVideoCall     int32 = 0
+	TRTCSceneLive          int32 = 1
+	TRTCSceneAudioCall     int32 = 2
+	TRTCSceneVoiceChatRoom int32 = 3
+)
+
+// TRTCTransportConfig publishes to a TRTC room with either Prism or Spectrum.
+// SDKAppID, UserID, UserSig and exactly one of RoomID or StrRoomID are required.
+// Nil Role and Scene leave the choice to the backend. All supplied options are
+// sent to the backend, which is responsible for rejecting unsupported options.
 type TRTCTransportConfig struct {
-	// RoomSession is an opaque encrypted credential. Forward unchanged; never log it.
-	RoomSession string `json:"-"`
+	SDKAppID           uint32
+	UserID             string
+	UserSig            string `json:"-"`
+	RoomID             uint32
+	StrRoomID          string
+	Role               *int32
+	StreamID           string
+	UserDefineRecordID string
+	PrivateMapKey      string `json:"-"`
+	BusinessInfo       string `json:"-"`
+	Scene              *int32
 }
 
 func (TRTCTransportConfig) String() string     { return "TRTCTransportConfig{[redacted]}" }
 func (c TRTCTransportConfig) GoString() string { return c.String() }
 
 func (c *TRTCTransportConfig) validate() error {
-	if c == nil || strings.TrimSpace(c.RoomSession) == "" {
-		return errors.New("TRTC transport requires a room session")
+	if c == nil || c.SDKAppID == 0 || strings.TrimSpace(c.UserID) == "" || strings.TrimSpace(c.UserSig) == "" {
+		return errors.New("TRTC transport requires a nonzero SDKAppID, UserID and UserSig")
+	}
+	if (c.RoomID != 0) == (c.StrRoomID != "") {
+		return errors.New("TRTC transport requires exactly one of RoomID or StrRoomID")
+	}
+	if c.Role != nil && *c.Role != TRTCRoleAnchor && *c.Role != TRTCRoleAudience {
+		return errors.New("TRTC role must be anchor (20) or audience (21)")
+	}
+	if c.Scene != nil && (*c.Scene < TRTCSceneVideoCall || *c.Scene > TRTCSceneVoiceChatRoom) {
+		return errors.New("TRTC scene must be in the range 0..3")
 	}
 	return nil
 }
@@ -91,13 +121,24 @@ func (c *TRTCTransportConfig) wireConfig() (*message.TransportConfig, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
-	return &message.TransportConfig{Destination: &message.TransportConfig_Trtc{Trtc: &message.TRTCTransportConfig{RoomSession: c.RoomSession}}}, nil
+	trtc := &message.TRTCTransportConfig{
+		SdkAppId: c.SDKAppID, UserId: c.UserID, UserSig: c.UserSig,
+		RoomId: c.RoomID, StrRoomId: c.StrRoomID, Role: c.Role, Scene: c.Scene,
+		StreamId: c.StreamID, UserDefineRecordId: c.UserDefineRecordID,
+		PrivateMapKey: c.PrivateMapKey, BusinessInfo: c.BusinessInfo,
+	}
+	return &message.TransportConfig{Destination: &message.TransportConfig_Trtc{Trtc: trtc}}, nil
 }
 
-// Server errors reach callbacks and span events. Do not pass through an echoed credential.
-func (s *AvatarSession) redactRoomSession(detail string) string {
-	if c, ok := s.modelConfig.Transport.(*TRTCTransportConfig); ok && c != nil && c.RoomSession != "" {
-		return strings.ReplaceAll(detail, c.RoomSession, "[redacted]")
+// Server errors reach callbacks and span events. Drop a diagnostic that echoes
+// credentials or private metadata rather than risk partially redacting it.
+func (s *AvatarSession) redactTRTCDetail(detail string) string {
+	if c, ok := s.modelConfig.Transport.(*TRTCTransportConfig); ok && c != nil {
+		for _, sensitive := range []string{c.UserSig, c.PrivateMapKey, c.BusinessInfo} {
+			if sensitive != "" && strings.Contains(detail, sensitive) {
+				return "TRTC server error (details redacted)"
+			}
+		}
 	}
 	return detail
 }

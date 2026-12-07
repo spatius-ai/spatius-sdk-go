@@ -49,8 +49,20 @@ message AgoraEgressConfig {
 }
 
 message TRTCEgressConfig {
-  // Opaque encrypted room credential supplied by TRTC. Forward unchanged; never log it.
-  string room_session = 1;
+  reserved 1;
+  reserved "room_session";
+  uint32 sdk_app_id = 2;
+  string user_id = 3;
+  string user_sig = 4;
+  // Specify exactly one nonzero room_id or nonempty str_room_id.
+  uint32 room_id = 5;
+  string str_room_id = 6;
+  optional int32 role = 7; // 20: anchor, 21: audience
+  string stream_id = 8;
+  string user_define_record_id = 9;
+  string private_map_key = 10;
+  string business_info = 11;
+  optional int32 scene = 12; // 0: VideoCall, 1: Live, 2: AudioCall, 3: VoiceChatRoom
 }
 
 message ClientConfigureSession {

@@ -495,7 +495,7 @@ func (s *AvatarSession) awaitServerConfirmSession(ctx context.Context) (string, 
 		return "", newSpectrumServerError(
 			"websocket_handshake",
 			serverErr.GetCode(),
-			s.redactRoomSession(serverErr.GetMessage()),
+			s.redactTRTCDetail(serverErr.GetMessage()),
 			serverErr.GetConnectionId(),
 			serverErr.GetReqId(),
 		)
@@ -869,7 +869,7 @@ func (s *AvatarSession) readLoop(ctx context.Context, conn *websocket.Conn) {
 			report := newSpectrumServerError(
 				"websocket_runtime",
 				serverErr.GetCode(),
-				s.redactRoomSession(serverErr.GetMessage()),
+				s.redactTRTCDetail(serverErr.GetMessage()),
 				serverErr.GetConnectionId(),
 				serverErr.GetReqId(),
 			)
