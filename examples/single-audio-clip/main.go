@@ -72,7 +72,7 @@ func main() {
 	collector := newAnimationCollector()
 
 	// Create avatar session
-	session := spatiussdkgo.NewAvatarSession(
+	session := spatiussdkgo.NewAvatarSessionForModel(spatiussdkgo.ModelConfig{Model: spatiussdkgo.ModelSpectrum},
 		spatiussdkgo.WithAPIKey(cfg.APIKey),
 		spatiussdkgo.WithAppID(cfg.AppID),
 		spatiussdkgo.WithUseQueryAuth(cfg.UseQueryAuth),

@@ -254,7 +254,7 @@ func TestEnsureRegionResolvedResolvesAutoRegion(t *testing.T) {
 	if cfg.ConsoleEndpointURL != "https://console.eu-central.spatius.ai/v1/console" {
 		t.Fatalf("unexpected console endpoint URL: %q", cfg.ConsoleEndpointURL)
 	}
-	if cfg.IngressEndpointURL != "wss://api.eu-central.spatius.ai/v3/driveningress" {
+	if cfg.IngressEndpointURL != "wss://api.eu-central.spatius.ai/v2/driveningress" {
 		t.Fatalf("unexpected ingress endpoint URL: %q", cfg.IngressEndpointURL)
 	}
 }
@@ -289,7 +289,7 @@ func TestEnsureRegionResolvedSkipsBootstrapForExplicitURLs(t *testing.T) {
 
 	session := NewAvatarSession(
 		WithConsoleEndpointURL("https://console.example.com/v1/console"),
-		WithIngressEndpointURL("wss://api.example.com/v3/driveningress"),
+		WithIngressEndpointURL("wss://api.example.com/v2/driveningress"),
 	)
 	session.ensureRegionResolved(context.Background())
 
@@ -297,7 +297,7 @@ func TestEnsureRegionResolvedSkipsBootstrapForExplicitURLs(t *testing.T) {
 	if cfg.ConsoleEndpointURL != "https://console.example.com/v1/console" {
 		t.Fatalf("unexpected console endpoint URL: %q", cfg.ConsoleEndpointURL)
 	}
-	if cfg.IngressEndpointURL != "wss://api.example.com/v3/driveningress" {
+	if cfg.IngressEndpointURL != "wss://api.example.com/v2/driveningress" {
 		t.Fatalf("unexpected ingress endpoint URL: %q", cfg.IngressEndpointURL)
 	}
 }
@@ -315,7 +315,7 @@ func TestEnsureRegionResolvedPartialExplicitURLsComposeFromDefaultRegion(t *test
 
 	cfg := session.Config()
 	// Historical behavior: the missing ingress URL falls back to us-west.
-	if cfg.IngressEndpointURL != "wss://api.us-west.spatius.ai/v3/driveningress" {
+	if cfg.IngressEndpointURL != "wss://api.us-west.spatius.ai/v2/driveningress" {
 		t.Fatalf("unexpected ingress endpoint URL: %q", cfg.IngressEndpointURL)
 	}
 }
@@ -350,7 +350,7 @@ func TestInitResolvesAutoRegionViaBootstrap(t *testing.T) {
 	if session.config.Region != "eu-central" {
 		t.Fatalf("expected region eu-central, got %q", session.config.Region)
 	}
-	if session.config.IngressEndpointURL != "wss://api.eu-central.spatius.ai/v3/driveningress" {
+	if session.config.IngressEndpointURL != "wss://api.eu-central.spatius.ai/v2/driveningress" {
 		t.Fatalf("unexpected ingress endpoint URL: %q", session.config.IngressEndpointURL)
 	}
 }

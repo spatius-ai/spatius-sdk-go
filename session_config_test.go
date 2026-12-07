@@ -54,11 +54,13 @@ func TestSessionOptionOverrides(t *testing.T) {
 		WithOnClose(closeHandler),
 		WithConsoleEndpointURL("https://console.test"),
 		WithIngressEndpointURL("https://ingress.test"),
-		WithTransport(&LiveKitTransportConfig{
-			URL: "wss://livekit.example.com",
-
-			Token: "api-token",
-
+		WithLiveKitEgress(&LiveKitEgressConfig{
+			URL:             "wss://livekit.example.com",
+			APIKey:          "api-key",
+			APISecret:       "api-secret",
+			APIToken:        "api-token",
+			RoomName:        "test-room",
+			PublisherID:     "publisher-123",
 			ExtraAttributes: map[string]string{"role": "avatar", "locale": "en-US"},
 			IdleTimeout:     120,
 		}),
@@ -110,9 +112,23 @@ func TestSessionOptionOverrides(t *testing.T) {
 	if cfg.IngressEndpointURL != "https://ingress.test" {
 		t.Fatalf("expected IngressEndpointURL to be set, got %q", cfg.IngressEndpointURL)
 	}
-	transport, ok := cfg.Transport.(*LiveKitTransportConfig)
-	if !ok || transport.URL != "wss://livekit.example.com" || transport.Token != "api-token" || transport.ExtraAttributes["role"] != "avatar" || transport.IdleTimeout != 120 {
-		t.Fatal("unexpected LiveKit transport configuration")
+	if cfg.LiveKitEgress == nil {
+		t.Fatal("expected LiveKitEgress to be set")
+	}
+	if cfg.LiveKitEgress.URL != "wss://livekit.example.com" {
+		t.Fatalf("expected LiveKitEgress.URL to be set, got %q", cfg.LiveKitEgress.URL)
+	}
+	if cfg.LiveKitEgress.APIToken != "api-token" {
+		t.Fatalf("expected LiveKitEgress.APIToken to be set, got %q", cfg.LiveKitEgress.APIToken)
+	}
+	if cfg.LiveKitEgress.RoomName != "test-room" {
+		t.Fatalf("expected LiveKitEgress.RoomName to be set, got %q", cfg.LiveKitEgress.RoomName)
+	}
+	if cfg.LiveKitEgress.ExtraAttributes["role"] != "avatar" {
+		t.Fatalf("expected LiveKitEgress.ExtraAttributes.role to be 'avatar', got %q", cfg.LiveKitEgress.ExtraAttributes["role"])
+	}
+	if cfg.LiveKitEgress.IdleTimeout != 120 {
+		t.Fatalf("expected LiveKitEgress.IdleTimeout to be 120, got %d", cfg.LiveKitEgress.IdleTimeout)
 	}
 
 	if cfg.TransportFrames == nil {
@@ -200,8 +216,8 @@ func TestSessionOptionDefaults(t *testing.T) {
 	if cfg.ExtraParams != nil {
 		t.Fatal("expected default ExtraParams to be nil")
 	}
-	if cfg.Transport != nil {
-		t.Fatal("expected default transport to be nil")
+	if cfg.LiveKitEgress != nil {
+		t.Fatal("expected default LiveKitEgress to be nil")
 	}
 
 	// Ensure default handlers do not panic.
@@ -220,7 +236,7 @@ func TestNewAvatarSessionAppliesRegionEndpointDefaults(t *testing.T) {
 	if cfg.ConsoleEndpointURL != "https://console.us-east.spatius.ai/v1/console" {
 		t.Fatalf("unexpected console endpoint URL: %q", cfg.ConsoleEndpointURL)
 	}
-	if cfg.IngressEndpointURL != "wss://api.us-east.spatius.ai/v3/driveningress" {
+	if cfg.IngressEndpointURL != "wss://api.us-east.spatius.ai/v2/driveningress" {
 		t.Fatalf("unexpected ingress endpoint URL: %q", cfg.IngressEndpointURL)
 	}
 }
@@ -235,7 +251,7 @@ func TestNewAvatarSessionAppliesCNRegionEndpointDefaults(t *testing.T) {
 	if cfg.ConsoleEndpointURL != "https://console.cn-beijing.spatialwalk.top/v1/console" {
 		t.Fatalf("unexpected console endpoint URL: %q", cfg.ConsoleEndpointURL)
 	}
-	if cfg.IngressEndpointURL != "wss://api.cn-beijing.spatialwalk.top/v3/driveningress" {
+	if cfg.IngressEndpointURL != "wss://api.cn-beijing.spatialwalk.top/v2/driveningress" {
 		t.Fatalf("unexpected ingress endpoint URL: %q", cfg.IngressEndpointURL)
 	}
 }
@@ -244,14 +260,14 @@ func TestNewAvatarSessionEndpointOverridesWinOverRegion(t *testing.T) {
 	session := NewAvatarSession(
 		WithRegion("us-east"),
 		WithConsoleEndpointURL("https://console.example.com/v1/console"),
-		WithIngressEndpointURL("wss://api.example.com/v3/driveningress"),
+		WithIngressEndpointURL("wss://api.example.com/v2/driveningress"),
 	)
 	cfg := session.Config()
 
 	if cfg.ConsoleEndpointURL != "https://console.example.com/v1/console" {
 		t.Fatalf("expected explicit console endpoint URL, got %q", cfg.ConsoleEndpointURL)
 	}
-	if cfg.IngressEndpointURL != "wss://api.example.com/v3/driveningress" {
+	if cfg.IngressEndpointURL != "wss://api.example.com/v2/driveningress" {
 		t.Fatalf("expected explicit ingress endpoint URL, got %q", cfg.IngressEndpointURL)
 	}
 }

@@ -11,12 +11,12 @@ import (
 	"time"
 )
 
-func stubWarmTLSConnection(t *testing.T, warmed *[]string, ok bool) {
+func stubWarmTLSConnection(t *testing.T, calls *atomic.Int32, ok bool) {
 	t.Helper()
 	original := warmTLSConnection
-	warmTLSConnection = func(_ context.Context, rawURL string, _ time.Duration) bool {
-		if warmed != nil {
-			*warmed = append(*warmed, rawURL)
+	warmTLSConnection = func(_ context.Context, _ string, _ time.Duration) bool {
+		if calls != nil {
+			calls.Add(1)
 		}
 		return ok
 	}
@@ -47,7 +47,7 @@ func TestPrewarmResolvesAndCachesAutoRegion(t *testing.T) {
 	if result.ConsoleEndpointURL != "https://console.eu-central.spatius.ai/v1/console" {
 		t.Fatalf("unexpected console endpoint URL: %q", result.ConsoleEndpointURL)
 	}
-	if result.IngressEndpointURL != "wss://api.eu-central.spatius.ai/v3/driveningress" {
+	if result.IngressEndpointURL != "wss://api.eu-central.spatius.ai/v2/driveningress" {
 		t.Fatalf("unexpected ingress endpoint URL: %q", result.IngressEndpointURL)
 	}
 	if result.SessionTokenPrefetched {
@@ -82,8 +82,8 @@ func TestPrewarmConcreteRegionSkipsBootstrap(t *testing.T) {
 func TestPrewarmTLSWarmReportsWarmedHosts(t *testing.T) {
 	clearBootstrapRegionCache(t)
 	stubResolveRegion(t, "eu-central")
-	var warmed []string
-	stubWarmTLSConnection(t, &warmed, true)
+	var calls atomic.Int32
+	stubWarmTLSConnection(t, &calls, true)
 
 	result := Prewarm(context.Background(), "app-1")
 
@@ -91,8 +91,8 @@ func TestPrewarmTLSWarmReportsWarmedHosts(t *testing.T) {
 	if !reflect.DeepEqual(result.TLSWarmed, expectedHosts) {
 		t.Fatalf("expected warmed hosts %v, got %v", expectedHosts, result.TLSWarmed)
 	}
-	if len(warmed) != 2 {
-		t.Fatalf("expected 2 warm-up connections, got %v", warmed)
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("expected 2 warm-up connections, got %d", got)
 	}
 }
 
@@ -152,7 +152,7 @@ func TestPrewarmSessionTokenPrefetchConsumedByInit(t *testing.T) {
 
 	// The next Init with matching credentials reuses the prefetched token
 	// instead of calling the console API again.
-	session := NewAvatarSession(
+	session := NewAvatarSessionForModel(ModelConfig{Model: ModelSpectrum},
 		WithAPIKey("api"),
 		WithAppID("app-1"),
 		WithAvatarID("avatar"),
@@ -227,7 +227,7 @@ func TestPrewarmExplicitEndpointsSkipRegionResolution(t *testing.T) {
 
 	result := Prewarm(context.Background(), "app-1",
 		WithPrewarmEndpointURLs("https://console.example.com/v1/console",
-			"wss://api.example.com/v3/driveningress"),
+			"wss://api.example.com/v2/driveningress"),
 		WithPrewarmTLSWarmup(false),
 	)
 
@@ -237,7 +237,7 @@ func TestPrewarmExplicitEndpointsSkipRegionResolution(t *testing.T) {
 	if result.ConsoleEndpointURL != "https://console.example.com/v1/console" {
 		t.Fatalf("unexpected console endpoint URL: %q", result.ConsoleEndpointURL)
 	}
-	if result.IngressEndpointURL != "wss://api.example.com/v3/driveningress" {
+	if result.IngressEndpointURL != "wss://api.example.com/v2/driveningress" {
 		t.Fatalf("unexpected ingress endpoint URL: %q", result.IngressEndpointURL)
 	}
 }

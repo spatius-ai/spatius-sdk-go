@@ -2,13 +2,14 @@ package spatiussdkgo
 
 import (
 	"context"
-	message "github.com/spatius-ai/spatius-sdk-go/proto/generated"
-	"google.golang.org/protobuf/proto"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	message "github.com/spatius-ai/spatius-sdk-go/proto/generated/spectrum"
+	"google.golang.org/protobuf/proto"
 )
 
 // TestAvatarSessionInitEndToEnd performs an integration call against the real console API.
@@ -97,6 +98,79 @@ func TestAvatarSessionEndToEnd(t *testing.T) {
 	ingressEndpoint := envOrSkip(t, "AVATAR_INGRESS_ENDPOINT")
 	avatarID := envOrSkip(t, "AVATAR_SESSION_AVATAR_ID")
 
+	audioPath := filepath.Join("tests", "fixtures", "audio", "audio.pcm")
+	audioData, err := os.ReadFile(audioPath)
+	if err != nil {
+		t.Fatalf("read audio fixture %q: %v", audioPath, err)
+	}
+
+	session := NewAvatarSession(
+		WithAPIKey(apiKey),
+		WithAppID(appID),
+		WithConsoleEndpointURL(consoleEndpoint),
+		WithIngressEndpointURL(ingressEndpoint),
+		WithAvatarID(avatarID),
+		WithExpireAt(time.Now().Add(5*time.Second).UTC()),
+		WithTransportFrames(func(data []byte, end bool) {
+			t.Logf("received transport frame of %d bytes, end: %v", len(data), end)
+		}),
+		WithOnError(func(err error) {
+			t.Logf("received error: %v", err)
+		}),
+	)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	if err := session.Init(ctx); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	if session.sessionToken == "" {
+		t.Fatal("expected session token to be populated after Init")
+	}
+
+	connectionID, err := session.Start(ctx)
+	if err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	if connectionID == "" {
+		t.Fatal("expected non-empty connection id")
+	}
+
+	defer func() {
+		if err := session.Close(); err != nil {
+			t.Logf("Close returned error: %v", err)
+		}
+	}()
+
+	reqID, err := session.SendAudio(audioData, true)
+	if err != nil {
+		t.Fatalf("SendAudio failed: %v", err)
+	}
+	if reqID == "" {
+		t.Fatal("expected non-empty request id")
+	}
+	t.Logf("sent audio with request id %q", reqID)
+
+	<-ctx.Done()
+}
+
+func envOrSkip(t *testing.T, key string) string {
+	t.Helper()
+	value, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(value) == "" {
+		t.Skipf("%s not set; skipping end-to-end test", key)
+	}
+	return value
+}
+
+func TestSpectrumSessionEndToEnd(t *testing.T) {
+	apiKey := envOrSkip(t, "SPECTRUM_AVATAR_API_KEY")
+	appID := envOrSkip(t, "SPECTRUM_AVATAR_APP_ID")
+	consoleEndpoint := envOrSkip(t, "SPECTRUM_AVATAR_CONSOLE_ENDPOINT")
+	ingressEndpoint := envOrSkip(t, "SPECTRUM_AVATAR_INGRESS_ENDPOINT")
+	avatarID := envOrSkip(t, "SPECTRUM_AVATAR_SESSION_AVATAR_ID")
+
 	audioPath := filepath.Join("tests", "fixtures", "audio", "audio_16000.pcm")
 	audioData, err := os.ReadFile(audioPath)
 	if err != nil {
@@ -107,7 +181,7 @@ func TestAvatarSessionEndToEnd(t *testing.T) {
 	defer cancel()
 	frames := make(chan []byte, 32)
 	failures := make(chan error, 1)
-	session := NewAvatarSession(
+	session := NewAvatarSessionForModel(ModelConfig{Model: ModelSpectrum},
 		WithAPIKey(apiKey),
 		WithAppID(appID),
 		WithConsoleEndpointURL(consoleEndpoint),
@@ -183,13 +257,4 @@ func TestAvatarSessionEndToEnd(t *testing.T) {
 			t.Fatal("timed out waiting for final motion")
 		}
 	}
-}
-
-func envOrSkip(t *testing.T, key string) string {
-	t.Helper()
-	value, ok := os.LookupEnv(key)
-	if !ok || strings.TrimSpace(value) == "" {
-		t.Skipf("%s not set; skipping end-to-end test", key)
-	}
-	return value
 }

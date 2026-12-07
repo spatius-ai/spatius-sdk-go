@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	message "github.com/spatius-ai/spatius-sdk-go/proto/generated"
+	message "github.com/spatius-ai/spatius-sdk-go/proto/generated/spectrum"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/proto"
 )
@@ -44,6 +44,7 @@ type requestTelemetry struct {
 
 // AvatarSession represents an active avatar session configured via SessionOptions.
 type AvatarSession struct {
+	modelConfig   ModelConfig
 	turnMu        sync.Mutex
 	detailMu      sync.Mutex
 	detail        *AvatarDetail
@@ -64,19 +65,28 @@ type AvatarSession struct {
 
 // NewAvatarSession creates a new AvatarSession using the provided SessionOptions.
 func NewAvatarSession(opts ...SessionOption) *AvatarSession {
+	return NewAvatarSessionForModel(ModelConfig{}, opts...)
+}
+
+// NewAvatarSessionForModel fixes the protocol for the lifetime of the session.
+// Invalid settings are reported by Init or Start before network I/O.
+func NewAvatarSessionForModel(modelConfig ModelConfig, opts ...SessionOption) *AvatarSession {
 	cfg := defaultSessionConfig()
 	for _, opt := range opts {
 		if opt != nil {
 			opt(cfg)
 		}
 	}
-	cfg.applyEndpointDefaults()
+	if modelConfig.Model == "" {
+		modelConfig.Model = ModelPrism
+	}
+	cfg.applyEndpointDefaults(modelConfig.Model)
 	if cfg.ExpireAt.IsZero() {
 		// Default session-token lifetime applied when the caller does not set
 		// WithExpireAt.
 		cfg.ExpireAt = time.Now().Add(DefaultSessionTokenTTL)
 	}
-	return &AvatarSession{config: cfg}
+	return &AvatarSession{config: cfg, modelConfig: modelConfig}
 }
 
 // Config returns a copy of the session configuration.
@@ -98,6 +108,9 @@ func (s *AvatarSession) Init(ctx context.Context) error {
 		return errors.New("init avatar session: session config is nil")
 	}
 
+	if err := s.validateModel(); err != nil {
+		return err
+	}
 	startedAt := time.Now()
 	regionCacheHit := s.ensureRegionResolved(ctx)
 	setResourceContext(s.config.AppID, s.config.Region)
@@ -153,7 +166,7 @@ func (s *AvatarSession) init(ctx context.Context) (*bool, error) {
 			return nil, err
 		}
 	}
-	if cfg.AvatarID != "" {
+	if s.modelConfig.Model == ModelSpectrum && cfg.AvatarID != "" {
 		if _, err := s.loadAvatarDetail(ctx, token); err != nil {
 			return &cacheHit, err
 		}
@@ -264,6 +277,9 @@ func (s *AvatarSession) start(ctx context.Context, traceContext map[string]strin
 	if s.config == nil {
 		return "", errors.New("start avatar session: session config is nil")
 	}
+	if err := s.validateModel(); err != nil {
+		return "", err
+	}
 	if s.conn != nil {
 		return "", errors.New("start avatar session: session already started")
 	}
@@ -284,13 +300,13 @@ func (s *AvatarSession) start(ctx context.Context, traceContext map[string]strin
 
 	var transport *message.TransportConfig
 	var err error
-	if cfg.Transport != nil {
-		transport, err = cfg.Transport.wireConfig()
+	if s.modelConfig.Transport != nil {
+		transport, err = s.modelConfig.Transport.wireConfig()
 		if err != nil {
 			return "", err
 		}
 	}
-	if cfg.AudioFormat != "" && cfg.AudioFormat != AudioFormatPCMS16LE && cfg.AudioFormat != AudioFormatOggOpus {
+	if s.modelConfig.Model == ModelSpectrum && cfg.AudioFormat != "" && cfg.AudioFormat != AudioFormatPCMS16LE && cfg.AudioFormat != AudioFormatOggOpus {
 		return "", errors.New("unsupported audio format")
 	}
 	u, err := url.Parse(cfg.IngressEndpointURL)
@@ -335,7 +351,19 @@ func (s *AvatarSession) start(ctx context.Context, traceContext map[string]strin
 				defer resp.Body.Close()
 				body, _ = io.ReadAll(io.LimitReader(resp.Body, 4096))
 			}
+			if s.modelConfig.Model == ModelPrism {
+				if code := mapWSConnectErrorToCode(resp.StatusCode); code != nil {
+					return "", NewAvatarSDKError(*code, fmt.Sprintf("WebSocket auth failed (HTTP %d)", resp.StatusCode))
+				}
+				if len(body) > 0 {
+					return "", fmt.Errorf("start avatar session: dial websocket failed with code %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+				}
+				return "", fmt.Errorf("start avatar session: dial websocket: %w", err)
+			}
 			return "", wsUpgradeError(resp.StatusCode, body)
+		}
+		if s.modelConfig.Model == ModelPrism {
+			return "", fmt.Errorf("start avatar session: dial websocket: %w", err)
 		}
 		return "", &AvatarSDKError{Code: ErrorCodeConnectionFailed, Phase: "websocket_connect", Message: fmt.Sprintf("failed to connect to websocket: %v", err)}
 	}
@@ -366,8 +394,11 @@ func (s *AvatarSession) start(ctx context.Context, traceContext map[string]strin
 	return connectionID, nil
 }
 
-// sendClientConfigureSession sends the v3 handshake configuration message.
+// sendClientConfigureSession sends the configuration for the selected protocol.
 func (s *AvatarSession) sendClientConfigureSession(transport *message.TransportConfig, traceContext map[string]string) error {
+	if s.modelConfig.Model == ModelPrism {
+		return s.sendPrismConfigureSession()
+	}
 	if s.conn == nil {
 		return errors.New("websocket connection is not established")
 	}
@@ -434,6 +465,9 @@ func (s *AvatarSession) awaitServerConfirmSession(ctx context.Context) (string, 
 		)
 	}
 
+	if s.modelConfig.Model == ModelPrism {
+		return decodePrismConfirm(payload)
+	}
 	var envelope message.Message
 	if err := proto.Unmarshal(payload, &envelope); err != nil {
 		return "", NewAvatarSDKError(
@@ -458,7 +492,7 @@ func (s *AvatarSession) awaitServerConfirmSession(ctx context.Context) (string, 
 		if serverErr == nil {
 			return "", NewAvatarSDKError(ErrorCodeProtocolError, "server error during handshake: missing payload")
 		}
-		return "", newServerAvatarSDKError(
+		return "", newSpectrumServerError(
 			"websocket_handshake",
 			serverErr.GetCode(),
 			serverErr.GetMessage(),
@@ -471,7 +505,7 @@ func (s *AvatarSession) awaitServerConfirmSession(ctx context.Context) (string, 
 	}
 }
 
-func (s *AvatarSession) writeMessage(msg *message.Message) error {
+func (s *AvatarSession) writeMessage(msg proto.Message) error {
 	data, err := proto.Marshal(msg)
 	if err != nil {
 		return err
@@ -480,7 +514,7 @@ func (s *AvatarSession) writeMessage(msg *message.Message) error {
 }
 
 // SendAudio sends audio data to the server.
-// Each reply opens with the avatar's default expression at strength 1 unless
+// Each Spectrum reply opens with the avatar's default expression at strength 1 unless
 // SetExpression has already opened it. Set end on the final chunk.
 func (s *AvatarSession) SendAudio(audio []byte, end bool) (string, error) {
 	s.turnMu.Lock()
@@ -501,12 +535,20 @@ func (s *AvatarSession) sendAudioLocked(audio []byte, end bool) (string, []byte,
 		return "", nil, s.turnOrderError("SendAudio", "call UserSpeakEnd() first")
 	}
 	if s.turnPhase != turnReplying {
-		d, err := s.GetAvatarDetail(context.Background())
-		if err != nil {
-			return "", nil, err
-		}
-		if _, err = s.startReply(d.DefaultEmotion); err != nil {
-			return "", nil, err
+		if s.modelConfig.Model == ModelSpectrum {
+			d, err := s.GetAvatarDetail(context.Background())
+			if err != nil {
+				return "", nil, err
+			}
+			if _, err = s.startReply(d.DefaultEmotion); err != nil {
+				return "", nil, err
+			}
+		} else {
+			id, err := GenerateLogID()
+			if err != nil {
+				return "", nil, err
+			}
+			s.lastReqID, s.turnPhase = id, turnReplying
 		}
 	}
 	reqID := s.lastReqID
@@ -532,19 +574,13 @@ func (s *AvatarSession) sendAudioLocked(audio []byte, end bool) (string, []byte,
 		return reqID, nil, nil
 	}
 
-	s.startRequestTelemetry(reqID)
-	audioInput := &message.ClientAudioInput{
-		ReqId: reqID,
-		Audio: payload,
-		End:   end,
+	traceContext := s.startRequestTelemetry(reqID)
+	var msg proto.Message
+	if s.modelConfig.Model == ModelPrism {
+		msg = prismAudio(reqID, payload, end, traceContext)
+	} else {
+		msg = spectrumAudio(reqID, payload, end)
 	}
-	msg := &message.Message{
-		Type: message.MessageType_MESSAGE_CLIENT_AUDIO_INPUT,
-		Data: &message.Message_ClientAudioInput{
-			ClientAudioInput: audioInput,
-		},
-	}
-
 	if err := s.writeMessage(msg); err != nil {
 		sendErr := fmt.Errorf("send audio: write message: %w", err)
 		s.finishRequestTelemetry(reqID, "send_error", sendErr)
@@ -576,15 +612,20 @@ func (s *AvatarSession) Interrupt() (string, error) {
 		return "", errors.New("interrupt: no request to interrupt")
 	}
 
-	msg := &message.Message{
-		Type: message.MessageType_MESSAGE_CLIENT_INTERRUPT,
-		Data: &message.Message_ClientInterrupt{
-			ClientInterrupt: &message.ClientInterrupt{
-				ReqId: reqID,
+	var msg proto.Message
+	if s.modelConfig.Model == ModelPrism {
+		msg = prismInterrupt(reqID)
+	} else {
+		msg = &message.Message{
+			Type: message.MessageType_MESSAGE_CLIENT_INTERRUPT,
+			Data: &message.Message_ClientInterrupt{
+				ClientInterrupt: &message.ClientInterrupt{
+					ReqId: reqID,
+				},
 			},
-		},
-	}
+		}
 
+	}
 	if err := s.writeMessage(msg); err != nil {
 		interruptErr := fmt.Errorf("interrupt: write message: %w", err)
 		s.finishRequestTelemetry(reqID, "interrupt_error", interruptErr)
@@ -760,8 +801,15 @@ func (s *AvatarSession) readLoop(ctx context.Context, conn *websocket.Conn) {
 				return
 			}
 
+			if s.modelConfig.Model == ModelPrism {
+				if cfg != nil && cfg.OnError != nil {
+					report := fmt.Errorf("avatar session read loop: read message: %w", err)
+					callbacks.dispatch(func() { cfg.OnError(report) })
+				}
+				return
+			}
 			if cfg != nil && cfg.OnError != nil {
-				asyncErr := &AvatarSDKError{Code: ErrorCodeConnectionClosed, Phase: "websocket_runtime", Message: fmt.Sprintf("websocket connection closed: %v", err)}
+				asyncErr := &SpectrumError{AvatarSDKError: &AvatarSDKError{Code: ErrorCodeConnectionClosed, Phase: "websocket_runtime", Message: fmt.Sprintf("websocket connection closed: %v", err)}}
 				var closeErr *websocket.CloseError
 				if errors.As(err, &closeErr) {
 					asyncErr.CloseCode = closeErr.Code
@@ -777,6 +825,10 @@ func (s *AvatarSession) readLoop(ctx context.Context, conn *websocket.Conn) {
 			continue
 		}
 
+		if s.modelConfig.Model == ModelPrism {
+			s.handlePrismMessage(payload, callbacks)
+			continue
+		}
 		var envelope message.Message
 		if err := proto.Unmarshal(payload, &envelope); err != nil {
 			if cfg != nil && cfg.OnError != nil {
@@ -814,7 +866,7 @@ func (s *AvatarSession) readLoop(ctx context.Context, conn *websocket.Conn) {
 				}
 				continue
 			}
-			report := newServerAvatarSDKError(
+			report := newSpectrumServerError(
 				"websocket_runtime",
 				serverErr.GetCode(),
 				serverErr.GetMessage(),
@@ -838,7 +890,13 @@ func (s *AvatarSession) telemetryEgressType() string {
 	if s == nil || s.config == nil {
 		return "websocket"
 	}
-	switch s.config.Transport.(type) {
+	if s.config.LiveKitEgress != nil {
+		return "livekit"
+	}
+	if s.config.AgoraEgress != nil {
+		return "agora"
+	}
+	switch s.modelConfig.Transport.(type) {
 	case *LiveKitTransportConfig:
 		return "livekit"
 	case *AgoraTransportConfig:
@@ -880,23 +938,23 @@ func (s *AvatarSession) telemetryTraceAttributes() map[string]any {
 	return attrs
 }
 
-func (s *AvatarSession) startRequestTelemetry(reqID string) {
+func (s *AvatarSession) startRequestTelemetry(reqID string) map[string]string {
 	if s == nil {
-		return
+		return nil
 	}
 
 	s.telemetryMu.Lock()
 	_, exists := s.requestTelemetry[reqID]
 	s.telemetryMu.Unlock()
 	if exists {
-		return
+		return nil
 	}
 
 	attrs := s.telemetryTraceAttributes()
 	attrs["req_id"] = reqID
 	span := startSpan("driven.request", attrs)
 	if span == nil && !telemetryEnabled() {
-		return
+		return nil
 	}
 
 	s.telemetryMu.Lock()
@@ -906,6 +964,10 @@ func (s *AvatarSession) startRequestTelemetry(reqID string) {
 	s.requestTelemetry[reqID] = &requestTelemetry{span: span, startedAt: time.Now()}
 	s.telemetryMu.Unlock()
 
+	if s.modelConfig.Model == ModelSpectrum {
+		return nil
+	}
+	return injectTraceContext(span)
 }
 
 // finishRequestTelemetry records final request metrics and ends the span for a req_id.
@@ -1052,4 +1114,18 @@ func (s *AvatarSession) notifyEncodedAudio(reqID string, encodedAudio []byte) {
 	}()
 
 	s.config.OnEncodedAudio(reqID, encodedAudio)
+}
+
+func spectrumAudio(reqID string, payload []byte, end bool) proto.Message {
+	audioInput := &message.ClientAudioInput{
+		ReqId: reqID,
+		Audio: payload,
+		End:   end,
+	}
+	return &message.Message{
+		Type: message.MessageType_MESSAGE_CLIENT_AUDIO_INPUT,
+		Data: &message.Message_ClientAudioInput{
+			ClientAudioInput: audioInput,
+		},
+	}
 }

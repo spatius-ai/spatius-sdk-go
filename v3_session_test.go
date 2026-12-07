@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	message "github.com/spatius-ai/spatius-sdk-go/proto/generated"
+	message "github.com/spatius-ai/spatius-sdk-go/proto/generated/spectrum"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -89,9 +89,9 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
-	s := NewAvatarSession(WithConsoleEndpointURL(server.URL+"/v1/console"), WithIngressEndpointURL(server.URL+"/proxy/v3/driveningress?route=west&appId=old&sessionKey=old"),
+	s := NewAvatarSessionForModel(ModelConfig{ModelSpectrum, &WebSocketTransportConfig{}}, WithConsoleEndpointURL(server.URL+"/v1/console"), WithIngressEndpointURL(server.URL+"/proxy/v3/driveningress?route=west&appId=old&sessionKey=old"),
 		WithRegion("us-west"), WithAvatarID("avatar"), WithAppID("app"), WithAPIKey("key"), WithUseQueryAuth(true),
-		WithTransport(&WebSocketTransportConfig{}), WithExtraParams(map[string]string{"x": "y"}),
+		WithExtraParams(map[string]string{"x": "y"}),
 		WithTransportFrames(func(b []byte, end bool) {
 			if !end {
 				t.Error("missing final flag")
@@ -339,7 +339,7 @@ func TestV3Transports(t *testing.T) {
 		&LiveKitTransportConfig{URL: "/relative", Token: "token"}, &LiveKitTransportConfig{URL: "wss://host", Token: "token", IdleTimeout: -1},
 		&LiveKitTransportConfig{URL: "wss://host"},
 	} {
-		session := NewAvatarSession(WithTransport(bad), WithAppID("app"), WithAvatarID("avatar"), WithRegion("us-west"))
+		session := NewAvatarSessionForModel(ModelConfig{ModelSpectrum, bad}, WithAppID("app"), WithAvatarID("avatar"), WithRegion("us-west"))
 		session.sessionToken = "token"
 		if _, err := session.Start(context.Background()); err == nil {
 			t.Fatal("accepted invalid transport")
@@ -366,7 +366,7 @@ func TestV3DetailRetryAndCache(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	s := NewAvatarSession(WithIngressEndpointURL(server.URL+"/v3/driveningress"), WithAvatarID("avatar"), WithAppID("app"))
+	s := NewAvatarSessionForModel(ModelConfig{Model: ModelSpectrum}, WithIngressEndpointURL(server.URL+"/v3/driveningress"), WithAvatarID("avatar"), WithAppID("app"))
 	s.sessionToken = "token"
 	ctx := context.Background()
 	for _, want := range []AvatarSDKErrorCode{ErrorCodeInvalidRequest, ErrorCodeProtocolError} {
@@ -405,7 +405,7 @@ func TestV3DetailCancellationIsRetryable(t *testing.T) {
 		_, _ = w.Write([]byte(`{"availableEmotions":["calm"],"defaultEmotion":"calm"}`))
 	}))
 	defer server.Close()
-	s := NewAvatarSession(WithIngressEndpointURL(server.URL+"/v3/driveningress"), WithAppID("app"), WithAvatarID("avatar"))
+	s := NewAvatarSessionForModel(ModelConfig{Model: ModelSpectrum}, WithIngressEndpointURL(server.URL+"/v3/driveningress"), WithAppID("app"), WithAvatarID("avatar"))
 	s.sessionToken = "token"
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

@@ -68,8 +68,41 @@ type SessionConfig struct {
 	Region             string
 	ConsoleEndpointURL string
 	IngressEndpointURL string
-	Transport          TransportConfig
-	ExtraParams        map[string]string // Optional extension parameters sent during the WebSocket session handshake
+	LiveKitEgress      *LiveKitEgressConfig // If set, enables LiveKit egress mode - audio and animation are streamed to a LiveKit room via the egress service
+	AgoraEgress        *AgoraEgressConfig   // If set, enables Agora egress mode - audio and animation are streamed to an Agora channel via the egress service
+	ExtraParams        map[string]string    // Optional extension parameters sent during the WebSocket session handshake
+}
+
+// LiveKitEgressConfig contains configuration for streaming to a LiveKit room.
+type LiveKitEgressConfig struct {
+	// URL is the LiveKit server URL (e.g., wss://livekit.example.com)
+	URL string
+	// APIKey is the deprecated LiveKit API key.
+	APIKey string
+	// APISecret is the deprecated LiveKit API secret.
+	APISecret string
+	// APIToken is the preferred pre-generated LiveKit access token.
+	APIToken string
+	// RoomName is the LiveKit room name to join
+	RoomName string
+	// PublisherID is the publisher identity in the room
+	PublisherID string
+	// ExtraAttributes are additional key-value attributes for the LiveKit participant.
+	ExtraAttributes map[string]string
+	// IdleTimeout is the egress connection idle timeout in seconds.
+	IdleTimeout int32
+}
+
+// AgoraEgressConfig contains configuration for streaming to an Agora channel.
+type AgoraEgressConfig struct {
+	// ChannelName is the Agora channel name to join
+	ChannelName string
+	// Token is the Agora token for authentication (optional for testing)
+	Token string
+	// UID is the publisher UID in the channel (0 for auto-assign)
+	UID uint32
+	// PublisherID is the publisher identity/name
+	PublisherID string
 }
 
 // SessionOption applies a configuration change to SessionConfig.
@@ -98,8 +131,12 @@ func consoleEndpointURLForRegion(region string) string {
 	return fmt.Sprintf("https://console.%s.%s/v1/console", region, endpointDomainForRegion(region))
 }
 
-func ingressEndpointURLForRegion(region string) string {
-	return fmt.Sprintf("wss://api.%s.%s/v3/driveningress", region, endpointDomainForRegion(region))
+func ingressEndpointURLForRegion(region string, model Model) string {
+	version := "v2"
+	if model == ModelSpectrum {
+		version = "v3"
+	}
+	return fmt.Sprintf("wss://api.%s.%s/%s/driveningress", region, endpointDomainForRegion(region), version)
 }
 
 func (cfg *SessionConfig) hasConcreteRegion() bool {
@@ -110,7 +147,7 @@ func (cfg *SessionConfig) hasConcreteRegion() bool {
 // URLs from it. Explicitly configured endpoint URLs are always preserved.
 // Called by AvatarSession.Init after "auto" region resolution, and at
 // construction time when a concrete region was given.
-func (cfg *SessionConfig) applyResolvedRegion(region string) {
+func (cfg *SessionConfig) applyResolvedRegion(region string, model Model) {
 	cfg.Region = strings.TrimSpace(region)
 	if cfg.Region == "" || cfg.Region == DefaultRegionRequest {
 		return
@@ -119,11 +156,11 @@ func (cfg *SessionConfig) applyResolvedRegion(region string) {
 		cfg.ConsoleEndpointURL = consoleEndpointURLForRegion(cfg.Region)
 	}
 	if cfg.IngressEndpointURL == "" {
-		cfg.IngressEndpointURL = ingressEndpointURLForRegion(cfg.Region)
+		cfg.IngressEndpointURL = ingressEndpointURLForRegion(cfg.Region, model)
 	}
 }
 
-func (cfg *SessionConfig) applyEndpointDefaults() {
+func (cfg *SessionConfig) applyEndpointDefaults(model Model) {
 	cfg.Region = strings.TrimSpace(cfg.Region)
 	if cfg.Region == "" {
 		cfg.Region = DefaultRegionRequest
@@ -133,7 +170,7 @@ func (cfg *SessionConfig) applyEndpointDefaults() {
 	cfg.IngressEndpointURL = strings.TrimSpace(cfg.IngressEndpointURL)
 
 	if cfg.hasConcreteRegion() {
-		cfg.applyResolvedRegion(cfg.Region)
+		cfg.applyResolvedRegion(cfg.Region, model)
 	}
 }
 
@@ -191,7 +228,7 @@ func WithSampleRate(sampleRate int) SessionOption {
 	}
 }
 
-// WithBitrate sets the bitrate for the optional local Ogg Opus encoder.
+// WithBitrate sets the audio bitrate (if applicable to the selected audio format).
 func WithBitrate(bitrate int) SessionOption {
 	return func(cfg *SessionConfig) {
 		cfg.Bitrate = bitrate
@@ -273,10 +310,22 @@ func WithIngressEndpointURL(endpointURL string) SessionOption {
 	}
 }
 
-// WithTransport selects the destination for the avatar's motion. By default
-// motion is returned on the same WebSocket that carries the audio input.
-func WithTransport(transport TransportConfig) SessionOption {
-	return func(cfg *SessionConfig) { cfg.Transport = transport }
+// WithLiveKitEgress enables LiveKit egress mode for the session.
+// When set, audio and animation data are streamed to a LiveKit room via the egress service
+// instead of being returned through the WebSocket connection.
+func WithLiveKitEgress(config *LiveKitEgressConfig) SessionOption {
+	return func(cfg *SessionConfig) {
+		cfg.LiveKitEgress = config
+	}
+}
+
+// WithAgoraEgress enables Agora egress mode for the session.
+// When set, audio and animation data are streamed to an Agora channel via the egress service
+// instead of being returned through the WebSocket connection.
+func WithAgoraEgress(config *AgoraEgressConfig) SessionOption {
+	return func(cfg *SessionConfig) {
+		cfg.AgoraEgress = config
+	}
 }
 
 // WithExtraParams sets optional extension parameters sent during the WebSocket

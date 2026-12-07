@@ -262,7 +262,7 @@ var resolveRegionFunc = resolveRegionWithCacheInfo
 // Returns nil when no region resolution was needed, true when an "auto"
 // region was served from the fresh process cache, and false when the
 // bootstrap API was contacted (successfully or not).
-func resolveSessionEndpoints(ctx context.Context, config *SessionConfig) *bool {
+func resolveSessionEndpoints(ctx context.Context, config *SessionConfig, model Model) *bool {
 	if config.ConsoleEndpointURL != "" && config.IngressEndpointURL != "" {
 		// Fully explicit endpoints - nothing to compose.
 		return nil
@@ -270,19 +270,19 @@ func resolveSessionEndpoints(ctx context.Context, config *SessionConfig) *bool {
 
 	if config.hasConcreteRegion() {
 		// Concrete region - compose any URLs still missing.
-		config.applyResolvedRegion(config.Region)
+		config.applyResolvedRegion(config.Region, model)
 		return nil
 	}
 
 	if config.ConsoleEndpointURL != "" || config.IngressEndpointURL != "" {
 		// Partially explicit endpoints with an auto region: compose the
 		// remaining URLs from the default region instead of scheduling.
-		config.applyResolvedRegion(DefaultRegion)
+		config.applyResolvedRegion(DefaultRegion, model)
 		return nil
 	}
 
 	region, cacheHit := resolveRegionFunc(ctx, config.AppID, config.Region)
-	config.applyResolvedRegion(region)
+	config.applyResolvedRegion(region, model)
 	return &cacheHit
 }
 
@@ -290,5 +290,5 @@ func resolveSessionEndpoints(ctx context.Context, config *SessionConfig) *bool {
 // endpoint URLs (see resolveSessionEndpoints). It returns the cache-hit
 // indicator.
 func (s *AvatarSession) ensureRegionResolved(ctx context.Context) *bool {
-	return resolveSessionEndpoints(ctx, s.config)
+	return resolveSessionEndpoints(ctx, s.config, s.modelConfig.Model)
 }

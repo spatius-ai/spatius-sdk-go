@@ -258,7 +258,7 @@ func (s *server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 
 	coll := newCollector()
 
-	session := spatiussdkgo.NewAvatarSession(
+	session := spatiussdkgo.NewAvatarSessionForModel(spatiussdkgo.ModelConfig{Model: spatiussdkgo.ModelSpectrum},
 		spatiussdkgo.WithAPIKey(s.sdkConfig.apiKey),
 		spatiussdkgo.WithAppID(s.sdkConfig.appID),
 		spatiussdkgo.WithRegion(s.sdkConfig.region),

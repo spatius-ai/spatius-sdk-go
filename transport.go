@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	message "github.com/spatius-ai/spatius-sdk-go/proto/generated"
+	message "github.com/spatius-ai/spatius-sdk-go/proto/generated/spectrum"
 )
 
 // TransportConfig selects one V3 motion destination.

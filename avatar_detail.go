@@ -22,7 +22,10 @@ type AvatarDetail struct {
 // GetAvatarDetail returns the avatar metadata cached during Init.
 // Each caller owns its returned slice.
 func (s *AvatarSession) GetAvatarDetail(ctx context.Context) (AvatarDetail, error) {
-	if s == nil || s.config == nil {
+	if err := s.requireSpectrum("GetAvatarDetail"); err != nil {
+		return AvatarDetail{}, err
+	}
+	if s.config == nil {
 		return AvatarDetail{}, errors.New("avatar detail: session not initialized")
 	}
 	return s.loadAvatarDetail(ctx, s.sessionToken)
@@ -123,7 +126,7 @@ func (s *AvatarSession) fetchAvatarDetail(ctx context.Context, token string) (Av
 		case resp.StatusCode >= 500:
 			code = ErrorCodeServerError
 		}
-		return d, &AvatarSDKError{Code: code, Phase: "avatar_detail", HTTPStatus: resp.StatusCode, Message: fmt.Sprintf("failed to fetch avatar detail (HTTP %d)", resp.StatusCode)}
+		return d, &SpectrumError{AvatarSDKError: &AvatarSDKError{Code: code, Phase: "avatar_detail", Message: fmt.Sprintf("failed to fetch avatar detail (HTTP %d)", resp.StatusCode)}, HTTPStatus: resp.StatusCode}
 	}
 	var body struct {
 		AvatarDetail

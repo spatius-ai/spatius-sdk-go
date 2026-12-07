@@ -42,10 +42,6 @@ const (
 
 // AvatarSDKError is an SDK error with a stable error code.
 type AvatarSDKError struct {
-	HTTPStatus   int
-	ServerDetail string
-	CloseCode    int
-	CloseReason  string
 	Code         AvatarSDKErrorCode
 	Message      string
 	Phase        string
@@ -53,6 +49,17 @@ type AvatarSDKError struct {
 	ConnectionID string
 	ReqID        string
 }
+
+// SpectrumError includes V3 transport diagnostics and unwraps to the common SDK error.
+type SpectrumError struct {
+	*AvatarSDKError
+	HTTPStatus   int
+	ServerDetail string
+	CloseCode    int
+	CloseReason  string
+}
+
+func (e *SpectrumError) Unwrap() error { return e.AvatarSDKError }
 
 // Error implements the error interface.
 func (e *AvatarSDKError) Error() string {
@@ -87,7 +94,7 @@ func mapWSConnectErrorToCode(statusCode int) *AvatarSDKErrorCode {
 	}
 }
 
-func classifyServerErrorCode(serverCode string, detail string) AvatarSDKErrorCode {
+func classifySpectrumServerErrorCode(serverCode string, detail string) AvatarSDKErrorCode {
 	detailText := normalizeErrorText(serverCode, detail)
 
 	switch serverCode {
@@ -149,16 +156,46 @@ func classifyServerErrorCode(serverCode string, detail string) AvatarSDKErrorCod
 	return ErrorCodeUnknown
 }
 
+func classifyServerErrorCode(serverCode string, detail string) AvatarSDKErrorCode {
+	detailText := normalizeErrorText(serverCode, detail)
+
+	switch serverCode {
+	case "3", "400":
+		if strings.Contains(detailText, "livekit") || strings.Contains(detailText, "agora") || strings.Contains(detailText, "egress") {
+			return ErrorCodeInvalidEgressConfig
+		}
+		return ErrorCodeInvalidRequest
+	case "14":
+		return ErrorCodeEgressUnavailable
+	case "16":
+		return ErrorCodeInvalidEgressConfig
+	}
+
+	if strings.Contains(detailText, "livekit_egress") || strings.Contains(detailText, "agora_egress") {
+		return ErrorCodeInvalidEgressConfig
+	}
+	if strings.Contains(detailText, "missing livekit credentials") ||
+		strings.Contains(detailText, "provide api_token or both api_key and api_secret") ||
+		strings.Contains(detailText, "unauthorized") {
+		return ErrorCodeInvalidEgressConfig
+	}
+	if strings.Contains(detailText, "egress client is not configured on server") ||
+		strings.Contains(detailText, "failed to create egress connection") {
+		return ErrorCodeEgressUnavailable
+	}
+
+	return ErrorCodeUnknown
+}
+
 func newServerAvatarSDKError(phase string, serverCode int32, detail string, connectionID string, reqID string) *AvatarSDKError {
 	code := classifyServerErrorCode(fmt.Sprintf("%d", serverCode), detail)
 	if code == ErrorCodeUnknown {
-		code = ErrorCodeServerError
+		code = ErrorCodeUnknown
 	}
 
 	return &AvatarSDKError{
 		Code:         code,
 		Message:      detail,
-		ServerDetail: detail,
 		Phase:        phase,
 		ServerCode:   fmt.Sprintf("%d", serverCode),
 		ConnectionID: connectionID,
@@ -166,8 +203,24 @@ func newServerAvatarSDKError(phase string, serverCode int32, detail string, conn
 	}
 }
 
+func newSpectrumServerError(phase string, serverCode int32, detail string, connectionID string, reqID string) *SpectrumError {
+	code := classifySpectrumServerErrorCode(fmt.Sprintf("%d", serverCode), detail)
+	if code == ErrorCodeUnknown {
+		code = ErrorCodeServerError
+	}
+
+	return &SpectrumError{AvatarSDKError: &AvatarSDKError{
+		Code:         code,
+		Message:      detail,
+		Phase:        phase,
+		ServerCode:   fmt.Sprintf("%d", serverCode),
+		ConnectionID: connectionID,
+		ReqID:        reqID,
+	}, ServerDetail: detail}
+}
+
 // wsUpgradeError recognizes both a JSON API error and a plain HTTP rejection.
-func wsUpgradeError(status int, body []byte) *AvatarSDKError {
+func wsUpgradeError(status int, body []byte) *SpectrumError {
 	var payload struct {
 		Code    json.RawMessage
 		Message string
@@ -195,7 +248,7 @@ func wsUpgradeError(status int, body []byte) *AvatarSDKError {
 			detail = payload.Title
 		}
 	}
-	code := classifyServerErrorCode(serverCode, detail)
+	code := classifySpectrumServerErrorCode(serverCode, detail)
 	if code == ErrorCodeUnknown {
 		if mapped := mapWSConnectErrorToCode(status); mapped != nil {
 			code = *mapped
@@ -207,7 +260,7 @@ func wsUpgradeError(status int, body []byte) *AvatarSDKError {
 			code = ErrorCodeInvalidRequest
 		}
 	}
-	return &AvatarSDKError{Code: code, Phase: "websocket_connect", HTTPStatus: status, ServerCode: serverCode, ServerDetail: detail, Message: fmt.Sprintf("WebSocket connection rejected (HTTP %d): %s", status, detail)}
+	return &SpectrumError{AvatarSDKError: &AvatarSDKError{Code: code, Phase: "websocket_connect", ServerCode: serverCode, Message: fmt.Sprintf("WebSocket connection rejected (HTTP %d): %s", status, detail)}, HTTPStatus: status, ServerDetail: detail}
 }
 
 func normalizeErrorText(values ...string) string {

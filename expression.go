@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"slices"
 
-	message "github.com/spatius-ai/spatius-sdk-go/proto/generated"
+	message "github.com/spatius-ai/spatius-sdk-go/proto/generated/spectrum"
 )
 
 type turnPhase uint8
@@ -40,6 +40,9 @@ func (s *AvatarSession) turnOrderError(call, expected string) error {
 
 // UserSpeakStart starts a user turn and interrupts any previous reply.
 func (s *AvatarSession) UserSpeakStart() (string, error) {
+	if err := s.requireSpectrum("UserSpeakStart"); err != nil {
+		return "", err
+	}
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	if s.conn == nil {
@@ -68,6 +71,9 @@ func (s *AvatarSession) UserSpeakStart() (string, error) {
 
 // UserSpeakEnd ends the user's speech. The expression and audio share its turn ID.
 func (s *AvatarSession) UserSpeakEnd() (string, error) {
+	if err := s.requireSpectrum("UserSpeakEnd"); err != nil {
+		return "", err
+	}
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	if s.turnPhase != turnListening {
@@ -93,6 +99,9 @@ func (s *AvatarSession) UserSpeakEnd() (string, error) {
 // receive all selected labels at strength 1.0. Unsupported labels return an
 // error before the reply starts.
 func (s *AvatarSession) SetExpression(labels ...string) (string, error) {
+	if err := s.requireSpectrum("SetExpression"); err != nil {
+		return "", err
+	}
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	if s.turnPhase == turnListening {

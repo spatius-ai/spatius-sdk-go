@@ -52,3 +52,10 @@ func TestWarmTLSConnectionRefused(t *testing.T) {
 		t.Fatal("expected warm-up to report failure for a refused connection")
 	}
 }
+
+func TestHTTPAndWebSocketTLSConfigurations(t *testing.T) {
+	httpConfig, wsConfig := sharedHTTPTransport.TLSClientConfig, websocketDialer.TLSClientConfig
+	if httpConfig == wsConfig || httpConfig.ClientSessionCache != wsConfig.ClientSessionCache {
+		t.Fatal("HTTP and WebSocket need independent ALPN settings and a shared session cache")
+	}
+}
