@@ -314,7 +314,7 @@ func TestAvatarSessionInitMissingConsoleEndpoint(t *testing.T) {
 	resolveRegionFunc = func(context.Context, string, string) (string, bool) { return "", false }
 	t.Cleanup(func() { resolveRegionFunc = original })
 
-	session := &AvatarSession{config: defaultSessionConfig()}
+	session := &AvatarSession{modelConfig: ModelConfig{Model: ModelPrism}, config: defaultSessionConfig()}
 	session.config.APIKey = "api-key"
 	session.config.ExpireAt = time.Now().Add(5 * time.Minute)
 	session.config.ConsoleEndpointURL = ""
@@ -328,7 +328,7 @@ func TestAvatarSessionInitMissingConsoleEndpoint(t *testing.T) {
 func TestAvatarSessionInitMissingExpireAt(t *testing.T) {
 	// NewAvatarSession defaults ExpireAt, so the defensive validation is only
 	// reachable with a directly-constructed session.
-	session := &AvatarSession{config: &SessionConfig{
+	session := &AvatarSession{modelConfig: ModelConfig{Model: ModelPrism}, config: &SessionConfig{
 		APIKey:             "api-key",
 		ConsoleEndpointURL: "https://console.test",
 	}}
@@ -442,7 +442,7 @@ func TestAvatarSessionStartAlreadyStarted(t *testing.T) {
 }
 
 func TestAvatarSessionStartMissingIngressEndpoint(t *testing.T) {
-	session := &AvatarSession{config: defaultSessionConfig()}
+	session := &AvatarSession{modelConfig: ModelConfig{Model: ModelPrism}, config: defaultSessionConfig()}
 	session.config.AvatarID = "avatar-123"
 	session.config.AppID = "app-123"
 	session.config.IngressEndpointURL = ""

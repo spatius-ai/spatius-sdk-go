@@ -131,8 +131,12 @@ func consoleEndpointURLForRegion(region string) string {
 	return fmt.Sprintf("https://console.%s.%s/v1/console", region, endpointDomainForRegion(region))
 }
 
-func ingressEndpointURLForRegion(region string) string {
-	return fmt.Sprintf("wss://api.%s.%s/v2/driveningress", region, endpointDomainForRegion(region))
+func ingressEndpointURLForRegion(region string, model Model) string {
+	version := "v2"
+	if model == ModelSpectrum {
+		version = "v3"
+	}
+	return fmt.Sprintf("wss://api.%s.%s/%s/driveningress", region, endpointDomainForRegion(region), version)
 }
 
 func (cfg *SessionConfig) hasConcreteRegion() bool {
@@ -143,7 +147,7 @@ func (cfg *SessionConfig) hasConcreteRegion() bool {
 // URLs from it. Explicitly configured endpoint URLs are always preserved.
 // Called by AvatarSession.Init after "auto" region resolution, and at
 // construction time when a concrete region was given.
-func (cfg *SessionConfig) applyResolvedRegion(region string) {
+func (cfg *SessionConfig) applyResolvedRegion(region string, model Model) {
 	cfg.Region = strings.TrimSpace(region)
 	if cfg.Region == "" || cfg.Region == DefaultRegionRequest {
 		return
@@ -152,11 +156,11 @@ func (cfg *SessionConfig) applyResolvedRegion(region string) {
 		cfg.ConsoleEndpointURL = consoleEndpointURLForRegion(cfg.Region)
 	}
 	if cfg.IngressEndpointURL == "" {
-		cfg.IngressEndpointURL = ingressEndpointURLForRegion(cfg.Region)
+		cfg.IngressEndpointURL = ingressEndpointURLForRegion(cfg.Region, model)
 	}
 }
 
-func (cfg *SessionConfig) applyEndpointDefaults() {
+func (cfg *SessionConfig) applyEndpointDefaults(model Model) {
 	cfg.Region = strings.TrimSpace(cfg.Region)
 	if cfg.Region == "" {
 		cfg.Region = DefaultRegionRequest
@@ -166,7 +170,7 @@ func (cfg *SessionConfig) applyEndpointDefaults() {
 	cfg.IngressEndpointURL = strings.TrimSpace(cfg.IngressEndpointURL)
 
 	if cfg.hasConcreteRegion() {
-		cfg.applyResolvedRegion(cfg.Region)
+		cfg.applyResolvedRegion(cfg.Region, model)
 	}
 }
 

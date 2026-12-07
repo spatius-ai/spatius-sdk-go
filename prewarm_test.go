@@ -11,12 +11,12 @@ import (
 	"time"
 )
 
-func stubWarmTLSConnection(t *testing.T, warmed *[]string, ok bool) {
+func stubWarmTLSConnection(t *testing.T, calls *atomic.Int32, ok bool) {
 	t.Helper()
 	original := warmTLSConnection
-	warmTLSConnection = func(_ context.Context, rawURL string, _ time.Duration) bool {
-		if warmed != nil {
-			*warmed = append(*warmed, rawURL)
+	warmTLSConnection = func(_ context.Context, _ string, _ time.Duration) bool {
+		if calls != nil {
+			calls.Add(1)
 		}
 		return ok
 	}
@@ -82,8 +82,8 @@ func TestPrewarmConcreteRegionSkipsBootstrap(t *testing.T) {
 func TestPrewarmTLSWarmReportsWarmedHosts(t *testing.T) {
 	clearBootstrapRegionCache(t)
 	stubResolveRegion(t, "eu-central")
-	var warmed []string
-	stubWarmTLSConnection(t, &warmed, true)
+	var calls atomic.Int32
+	stubWarmTLSConnection(t, &calls, true)
 
 	result := Prewarm(context.Background(), "app-1")
 
@@ -91,8 +91,8 @@ func TestPrewarmTLSWarmReportsWarmedHosts(t *testing.T) {
 	if !reflect.DeepEqual(result.TLSWarmed, expectedHosts) {
 		t.Fatalf("expected warmed hosts %v, got %v", expectedHosts, result.TLSWarmed)
 	}
-	if len(warmed) != 2 {
-		t.Fatalf("expected 2 warm-up connections, got %v", warmed)
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("expected 2 warm-up connections, got %d", got)
 	}
 }
 
@@ -115,8 +115,19 @@ func TestPrewarmSessionTokenPrefetchConsumedByInit(t *testing.T) {
 	clearBootstrapRegionCache(t)
 	clearSessionTokenCacheForTest(t)
 
-	var tokenCalls atomic.Int32
+	var tokenCalls, detailCalls atomic.Int32
 	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v3/avatar/avatar" {
+			if r.Header.Get("X-Session-Key") != "tok-prefetched" {
+				t.Error("detail request did not use the prefetched token")
+			}
+			if detailCalls.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(AvatarDetail{DefaultEmotion: "happy", AvailableEmotions: []string{"happy"}})
+			return
+		}
 		tokenCalls.Add(1)
 		if r.URL.Path != sessionTokenPath {
 			t.Errorf("expected session token path %s, got %s", sessionTokenPath, r.URL.Path)
@@ -141,13 +152,22 @@ func TestPrewarmSessionTokenPrefetchConsumedByInit(t *testing.T) {
 
 	// The next Init with matching credentials reuses the prefetched token
 	// instead of calling the console API again.
-	session := NewAvatarSession(
+	session := NewAvatarSessionForModel(ModelConfig{Model: ModelSpectrum},
 		WithAPIKey("api"),
 		WithAppID("app-1"),
+		WithAvatarID("avatar"),
 		WithConsoleEndpointURL(tokenServer.URL),
+		WithIngressEndpointURL(tokenServer.URL+"/v3/driveningress"),
 	)
+	if err := session.Init(context.Background()); err == nil || session.sessionToken != "" {
+		t.Fatalf("expected failed Init on metadata error, got %v", err)
+	}
 	if err := session.Init(context.Background()); err != nil {
 		t.Fatalf("init returned error: %v", err)
+	}
+	detail, err := session.GetAvatarDetail(context.Background())
+	if err != nil || detail.DefaultEmotion != "happy" || detailCalls.Load() != 2 {
+		t.Fatalf("expected cached detail after retry, got %+v, %v (%d lookups)", detail, err, detailCalls.Load())
 	}
 	if session.sessionToken != "tok-prefetched" {
 		t.Fatalf("expected prefetched session token, got %q", session.sessionToken)

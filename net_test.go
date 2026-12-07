@@ -14,7 +14,7 @@ func TestHostPortForURL(t *testing.T) {
 		wantErr  bool
 	}{
 		{"https://console.us-west.spatius.ai/v1/console", "console.us-west.spatius.ai", 443, false},
-		{"wss://api.us-west.spatius.ai/v2/driveningress", "api.us-west.spatius.ai", 443, false},
+		{"wss://api.us-west.spatius.ai/v3/driveningress", "api.us-west.spatius.ai", 443, false},
 		{"https://console.test:8443/v1/console", "console.test", 8443, false},
 		{"api.example.com", "api.example.com", 443, false},
 		{"http://127.0.0.1:8080", "127.0.0.1", 8080, false},
@@ -50,5 +50,12 @@ func TestWarmTLSConnectionRefused(t *testing.T) {
 	// Port 1 on loopback refuses connections immediately.
 	if warmTLSConnection(context.Background(), "https://127.0.0.1:1", time.Second) {
 		t.Fatal("expected warm-up to report failure for a refused connection")
+	}
+}
+
+func TestHTTPAndWebSocketTLSConfigurations(t *testing.T) {
+	httpConfig, wsConfig := sharedHTTPTransport.TLSClientConfig, websocketDialer.TLSClientConfig
+	if httpConfig == wsConfig || httpConfig.ClientSessionCache != wsConfig.ClientSessionCache {
+		t.Fatal("HTTP and WebSocket need independent ALPN settings and a shared session cache")
 	}
 }

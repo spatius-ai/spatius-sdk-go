@@ -1,0 +1,237 @@
+package spatiussdkgo_test
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	sdk "github.com/spatius-ai/spatius-sdk-go"
+	prism "github.com/spatius-ai/spatius-sdk-go/proto/generated"
+	spectrum "github.com/spatius-ai/spatius-sdk-go/proto/generated/spectrum"
+	"google.golang.org/protobuf/proto"
+)
+
+// Compile an external client's positional literals against the published 1.1.0 layout.
+var _ = sdk.SessionConfig{"", "", "", false, time.Time{}, 0, 0, "", nil, nil, nil, nil, nil, "", "", "", nil, nil, nil}
+var _ = sdk.AvatarSDKError{"", "", "", "", "", ""}
+
+func TestModelIsolation(t *testing.T) {
+	for _, mode := range []string{"websocket", "livekit", "agora"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var lookups atomic.Int32
+			mux := http.NewServeMux()
+			mux.HandleFunc("/session-tokens", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"sessionToken":"token"}`) })
+			mux.HandleFunc("/v3/avatar/avatar", func(w http.ResponseWriter, r *http.Request) {
+				lookups.Add(1)
+				fmt.Fprint(w, `{"availableEmotions":["calm"],"defaultEmotion":"calm"}`)
+			})
+			type packet struct {
+				version int
+				kind    int32
+				id      string
+			}
+			packets := make(chan packet, 32)
+			// Both protocols' minimal confirm, and an end frame with an unknown field
+			// that must survive the raw callback byte-for-byte.
+			confirm := []byte{8, 2, 26, 3, 10, 1, 'c'}
+			frame := []byte{8, 5, 50, 2, 24, 1, 120, 1}
+			for _, version := range []int{2, 3} {
+				mux.HandleFunc(fmt.Sprintf("/v%d/driveningress/websocket", version), func(w http.ResponseWriter, r *http.Request) {
+					up := websocket.Upgrader{}
+					c, err := up.Upgrade(w, r, nil)
+					if err != nil {
+						return
+					}
+					defer c.Close()
+					for {
+						_, b, err := c.ReadMessage()
+						if err != nil {
+							return
+						}
+						var kind int32
+						var id string
+						if version == 2 {
+							var m prism.Message
+							if err := proto.Unmarshal(b, &m); err != nil {
+								t.Error(err)
+								return
+							}
+							kind = int32(m.Type)
+							if cfg := m.GetClientConfigureSession(); cfg != nil {
+								if cfg.GetSampleRate() != 16000 || (cfg.GetLivekitEgress() != nil) != (mode == "livekit") || (cfg.GetAgoraEgress() != nil) != (mode == "agora") {
+									t.Errorf("V2 %s handshake: %v", mode, cfg)
+								}
+							}
+							if a := m.GetClientAudioInput(); a != nil {
+								id = a.ReqId
+							}
+							if i := m.GetClientInterrupt(); i != nil {
+								id = i.ReqId
+							}
+						} else {
+							var m spectrum.Message
+							if err := proto.Unmarshal(b, &m); err != nil {
+								t.Error(err)
+								return
+							}
+							kind = int32(m.Type)
+							if cfg := m.GetClientConfigureSession(); cfg != nil {
+								tr := cfg.GetTransport()
+								if cfg.GetAudioSampleRate() != 16000 || (tr.GetLivekit() != nil) != (mode == "livekit") || (tr.GetAgora() != nil) != (mode == "agora") {
+									t.Errorf("V3 %s handshake: %v", mode, cfg)
+								}
+							}
+							if x := m.GetClientSetExpression(); x != nil {
+								id = x.ReqId
+								if x.Expressions[0].Label != "calm" {
+									t.Error(x)
+								}
+							}
+							if a := m.GetClientAudioInput(); a != nil {
+								id = a.ReqId
+							}
+							if i := m.GetClientInterrupt(); i != nil {
+								id = i.ReqId
+							}
+						}
+						packets <- packet{version, kind, id}
+						switch kind {
+						case 1:
+							err = c.WriteMessage(websocket.BinaryMessage, confirm)
+						case 3:
+							if mode == "websocket" {
+								err = c.WriteMessage(websocket.BinaryMessage, frame)
+							}
+						}
+						if err != nil {
+							return
+						}
+					}
+				})
+			}
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			receive := func(want packet) {
+				t.Helper()
+				select {
+				case m := <-packets:
+					if m != want {
+						t.Fatalf("received %v, want %v", m, want)
+					}
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+			}
+			var sessions []*sdk.AvatarSession
+			var callbacks []chan []byte
+			for _, v := range []int{2, 3} {
+				output := make(chan []byte, 2)
+				callbacks = append(callbacks, output)
+				opts := []sdk.SessionOption{sdk.WithAppID("app"), sdk.WithAPIKey("key"), sdk.WithAvatarID("avatar"), sdk.WithConsoleEndpointURL(srv.URL), sdk.WithIngressEndpointURL(fmt.Sprintf("%s/v%d/driveningress", srv.URL, v)), sdk.WithTransportFrames(func(b []byte, last bool) {
+					if last {
+						output <- b
+					}
+				})}
+				var session *sdk.AvatarSession
+				if v == 2 {
+					switch mode {
+					case "livekit":
+						opts = append(opts, sdk.WithLiveKitEgress(&sdk.LiveKitEgressConfig{APIToken: "token", RoomName: "room"}))
+					case "agora":
+						opts = append(opts, sdk.WithAgoraEgress(&sdk.AgoraEgressConfig{ChannelName: "room", UID: 0}))
+					}
+					session = sdk.NewAvatarSession(opts...)
+				} else {
+					g := sdk.ModelConfig{Model: sdk.ModelSpectrum}
+					switch mode {
+					case "livekit":
+						g.Transport = &sdk.LiveKitTransportConfig{URL: "wss://rtc.example", Token: "token"}
+					case "agora":
+						g.Transport = &sdk.AgoraTransportConfig{ChannelName: "room", UID: 1, Token: "token"}
+					}
+					session = sdk.NewAvatarSessionForModel(g, opts...)
+				}
+				if err := session.Init(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if got := lookups.Load(); got != int32(v-2) {
+					t.Fatalf("v%d Init: %d detail requests", v, got)
+				}
+				if _, err := session.Start(ctx); err != nil {
+					t.Fatal(err)
+				}
+				defer session.Close()
+				sessions = append(sessions, session)
+				receive(packet{v, 1, ""})
+			}
+			for round := 0; round < 2; round++ {
+				for i, s := range sessions {
+					v := i + 2
+					id, err := s.SendAudio([]byte{1, 0}, true)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if v == 3 {
+						receive(packet{3, 10, id})
+					}
+					receive(packet{v, 3, id})
+					if mode == "websocket" {
+						select {
+						case raw := <-callbacks[i]:
+							if !bytes.Equal(raw, frame) {
+								t.Fatal("raw frame changed")
+							}
+						case <-ctx.Done():
+							t.Fatal(ctx.Err())
+						}
+					}
+					if _, err := s.Interrupt(); err != nil {
+						t.Fatal(err)
+					}
+					receive(packet{v, int32(9 - v), id})
+				}
+			}
+			if lookups.Load() != 1 {
+				t.Fatal("unexpected avatar detail request")
+			}
+		})
+	}
+}
+
+func TestModelValidation(t *testing.T) {
+	session := sdk.NewAvatarSessionForModel(sdk.ModelConfig{}, sdk.WithRegion("us-west"))
+	if got := session.Config().IngressEndpointURL; got != sdk.NewAvatarSession(sdk.WithRegion("us-west")).Config().IngressEndpointURL || !strings.HasSuffix(got, "/v2/driveningress") {
+		t.Fatalf("omitted model resolved to %q, want Prism V2", got)
+	}
+	for _, s := range []*sdk.AvatarSession{
+		sdk.NewAvatarSessionForModel(sdk.ModelConfig{Model: "typo"}),
+		sdk.NewAvatarSessionForModel(sdk.ModelConfig{Model: sdk.ModelPrism, Transport: &sdk.WebSocketTransportConfig{}}),
+		sdk.NewAvatarSessionForModel(sdk.ModelConfig{Model: sdk.ModelSpectrum}, sdk.WithLiveKitEgress(&sdk.LiveKitEgressConfig{})),
+	} {
+		if err := s.Init(context.Background()); err == nil {
+			t.Error("invalid model configuration accepted")
+		}
+	}
+	prism := sdk.NewAvatarSession()
+	if _, err := prism.SetExpression("happy"); err == nil {
+		t.Error("Prism accepted an expression")
+	}
+	if _, err := prism.UserSpeakStart(); err == nil {
+		t.Error("Prism accepted speech start")
+	}
+	if _, err := prism.UserSpeakEnd(); err == nil {
+		t.Error("Prism accepted speech end")
+	}
+	if _, err := prism.GetAvatarDetail(context.Background()); err == nil {
+		t.Error("Prism accepted Spectrum metadata lookup")
+	}
+}

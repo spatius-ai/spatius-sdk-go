@@ -44,6 +44,7 @@ type PrewarmResult struct {
 }
 
 type prewarmConfig struct {
+	model                Model
 	apiKey               string
 	region               string
 	consoleEndpointURL   string
@@ -63,6 +64,11 @@ func WithPrewarmAPIKey(apiKey string) PrewarmOption {
 	return func(cfg *prewarmConfig) {
 		cfg.apiKey = apiKey
 	}
+}
+
+// WithPrewarmModel chooses the ingress URL composed by Prewarm.
+func WithPrewarmModel(model Model) PrewarmOption {
+	return func(cfg *prewarmConfig) { cfg.model = model }
 }
 
 // WithPrewarmRegion sets the requested region; DefaultRegionRequest ("auto",
@@ -125,6 +131,7 @@ func WithPrewarmTimeout(timeout time.Duration) PrewarmOption {
 // are logged and reported in the result.
 func Prewarm(ctx context.Context, appID string, opts ...PrewarmOption) (result PrewarmResult) {
 	cfg := prewarmConfig{
+		model:   ModelPrism,
 		region:  DefaultRegionRequest,
 		warmTLS: true,
 		timeout: bootstrapTimeout,
@@ -178,6 +185,10 @@ func Prewarm(ctx context.Context, appID string, opts ...PrewarmOption) (result P
 func prewarmImpl(ctx context.Context, appID string, cfg *prewarmConfig) PrewarmResult {
 	var result PrewarmResult
 
+	if err := cfg.model.validate(); err != nil {
+		log.Printf("spatiussdkgo: prewarm: %v", err)
+		return result
+	}
 	sessionCfg := &SessionConfig{
 		AppID:              appID,
 		APIKey:             cfg.apiKey,
@@ -185,10 +196,10 @@ func prewarmImpl(ctx context.Context, appID string, cfg *prewarmConfig) PrewarmR
 		ConsoleEndpointURL: cfg.consoleEndpointURL,
 		IngressEndpointURL: cfg.ingressEndpointURL,
 	}
-	sessionCfg.applyEndpointDefaults()
+	sessionCfg.applyEndpointDefaults(cfg.model)
 
 	resolveCtx, cancel := context.WithTimeout(ctx, cfg.timeout)
-	resolveSessionEndpoints(resolveCtx, sessionCfg)
+	resolveSessionEndpoints(resolveCtx, sessionCfg, cfg.model)
 	cancel()
 
 	if sessionCfg.hasConcreteRegion() {

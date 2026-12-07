@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	message "github.com/spatius-ai/spatius-sdk-go/proto/generated/spectrum"
+	"google.golang.org/protobuf/proto"
 )
 
 // TestAvatarSessionInitEndToEnd performs an integration call against the real console API.
@@ -159,4 +162,99 @@ func envOrSkip(t *testing.T, key string) string {
 		t.Skipf("%s not set; skipping end-to-end test", key)
 	}
 	return value
+}
+
+func TestSpectrumSessionEndToEnd(t *testing.T) {
+	apiKey := envOrSkip(t, "SPECTRUM_AVATAR_API_KEY")
+	appID := envOrSkip(t, "SPECTRUM_AVATAR_APP_ID")
+	consoleEndpoint := envOrSkip(t, "SPECTRUM_AVATAR_CONSOLE_ENDPOINT")
+	ingressEndpoint := envOrSkip(t, "SPECTRUM_AVATAR_INGRESS_ENDPOINT")
+	avatarID := envOrSkip(t, "SPECTRUM_AVATAR_SESSION_AVATAR_ID")
+
+	audioPath := filepath.Join("tests", "fixtures", "audio", "audio_16000.pcm")
+	audioData, err := os.ReadFile(audioPath)
+	if err != nil {
+		t.Fatalf("read audio fixture %q: %v", audioPath, err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	frames := make(chan []byte, 32)
+	failures := make(chan error, 1)
+	session := NewAvatarSessionForModel(ModelConfig{Model: ModelSpectrum},
+		WithAPIKey(apiKey),
+		WithAppID(appID),
+		WithConsoleEndpointURL(consoleEndpoint),
+		WithIngressEndpointURL(ingressEndpoint),
+		WithAvatarID(avatarID),
+		WithExpireAt(time.Now().Add(5*time.Minute).UTC()),
+		WithTransportFrames(func(data []byte, end bool) {
+			select {
+			case frames <- data:
+			case <-ctx.Done():
+			}
+		}),
+		WithOnError(func(err error) {
+			select {
+			case failures <- err:
+			default:
+			}
+		}),
+	)
+
+	if err := session.Init(ctx); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	if session.sessionToken == "" {
+		t.Fatal("expected session token to be populated after Init")
+	}
+
+	connectionID, err := session.Start(ctx)
+	if err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	if connectionID == "" {
+		t.Fatal("expected non-empty connection id")
+	}
+
+	defer func() {
+		if err := session.Close(); err != nil {
+			t.Logf("Close returned error: %v", err)
+		}
+	}()
+
+	reqID, err := session.SendAudio(audioData, true)
+	if err != nil {
+		t.Fatalf("SendAudio failed: %v", err)
+	}
+	if reqID == "" {
+		t.Fatal("expected non-empty request id")
+	}
+	t.Logf("sent audio with request id %q", reqID)
+
+	n := 0
+	for {
+		select {
+		case data := <-frames:
+			var envelope message.Message
+			if err := proto.Unmarshal(data, &envelope); err != nil {
+				t.Fatal(err)
+			}
+			motion := envelope.GetServerResponseMotion()
+			if motion == nil || motion.GetReqId() != reqID || motion.GetConnectionId() != connectionID || motion.GetAvatarId() != avatarID {
+				t.Fatal("motion metadata does not match the request")
+			}
+			n += len(motion.GetAnimation().GetKeyframes())
+			if motion.GetEnd() {
+				if n == 0 {
+					t.Fatal("empty motion reply")
+				}
+				return
+			}
+		case err := <-failures:
+			t.Fatal(err)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for final motion")
+		}
+	}
 }

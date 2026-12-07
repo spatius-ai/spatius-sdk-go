@@ -17,7 +17,7 @@ import (
 
 // Shared networking primitives for the SDK.
 //
-// A single process-wide TLS client config is shared by every HTTP request and
+// A single process-wide TLS session cache is shared by every HTTP request and
 // WebSocket connection so the TLS session cache (session tickets) is reused
 // between them, and so warm-up connections made before dispatch benefit the
 // real ones. The HTTP transport additionally pools keep-alive connections;
@@ -52,7 +52,8 @@ var sharedHTTPTransport = &http.Transport{
 	IdleConnTimeout:       90 * time.Second,
 	TLSHandshakeTimeout:   10 * time.Second,
 	ExpectContinueTimeout: 1 * time.Second,
-	TLSClientConfig:       sharedTLSConfig,
+	// net/http sets ALPN protocols on its config. The WebSocket upgrade uses HTTP/1.1.
+	TLSClientConfig: sharedTLSConfig.Clone(),
 }
 
 // sharedHTTPClient serves the bootstrap and session-token APIs so they share

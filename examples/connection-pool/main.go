@@ -254,7 +254,7 @@ func (p *AvatarConnectionPool) createConnection(ctx context.Context, index int) 
 	// Override expire_at with pool TTL
 	opts = append(opts, spatiussdkgo.WithExpireAt(time.Now().Add(p.sessionTTL).UTC()))
 
-	session := spatiussdkgo.NewAvatarSession(opts...)
+	session := spatiussdkgo.NewAvatarSessionForModel(spatiussdkgo.ModelConfig{Model: spatiussdkgo.ModelSpectrum}, opts...)
 
 	if err := session.Init(ctx); err != nil {
 		return nil, err
