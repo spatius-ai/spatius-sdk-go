@@ -12,7 +12,8 @@ import (
 	message "github.com/spatius-ai/spatius-sdk-go/proto/generated/spectrum"
 )
 
-// TransportConfig selects one V3 motion destination.
+// TransportConfig selects a motion destination. TRTC is available for both models;
+// the other transport configs require Spectrum.
 type TransportConfig interface {
 	wireConfig() (*message.TransportConfig, error)
 }
@@ -67,4 +68,36 @@ func (c *AgoraTransportConfig) wireConfig() (*message.TransportConfig, error) {
 	}
 	agora := &message.AgoraTransportConfig{ChannelName: c.ChannelName, Token: c.Token, Uid: c.UID}
 	return &message.TransportConfig{Destination: &message.TransportConfig_Agora{Agora: agora}}, nil
+}
+
+// TRTCTransportConfig publishes to a TRTC room. Pass it as ModelConfig.Transport
+// with either Prism (V2 egress) or Spectrum (V3 transport).
+type TRTCTransportConfig struct {
+	// RoomSession is an opaque encrypted credential. Forward unchanged; never log it.
+	RoomSession string `json:"-"`
+}
+
+func (TRTCTransportConfig) String() string     { return "TRTCTransportConfig{[redacted]}" }
+func (c TRTCTransportConfig) GoString() string { return c.String() }
+
+func (c *TRTCTransportConfig) validate() error {
+	if c == nil || strings.TrimSpace(c.RoomSession) == "" {
+		return errors.New("TRTC transport requires a room session")
+	}
+	return nil
+}
+
+func (c *TRTCTransportConfig) wireConfig() (*message.TransportConfig, error) {
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	return &message.TransportConfig{Destination: &message.TransportConfig_Trtc{Trtc: &message.TRTCTransportConfig{RoomSession: c.RoomSession}}}, nil
+}
+
+// Server errors reach callbacks and span events. Do not pass through an echoed credential.
+func (s *AvatarSession) redactRoomSession(detail string) string {
+	if c, ok := s.modelConfig.Transport.(*TRTCTransportConfig); ok && c != nil && c.RoomSession != "" {
+		return strings.ReplaceAll(detail, c.RoomSession, "[redacted]")
+	}
+	return detail
 }

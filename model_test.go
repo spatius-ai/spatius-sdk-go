@@ -23,7 +23,8 @@ var _ = sdk.SessionConfig{"", "", "", false, time.Time{}, 0, 0, "", nil, nil, ni
 var _ = sdk.AvatarSDKError{"", "", "", "", "", ""}
 
 func TestModelIsolation(t *testing.T) {
-	for _, mode := range []string{"websocket", "livekit", "agora"} {
+	const roomSession = " x+/= " // Synthetic; surrounding spaces must survive the wire.
+	for _, mode := range []string{"websocket", "livekit", "agora", "trtc"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -68,7 +69,14 @@ func TestModelIsolation(t *testing.T) {
 							kind = int32(m.Type)
 							if cfg := m.GetClientConfigureSession(); cfg != nil {
 								if cfg.GetSampleRate() != 16000 || (cfg.GetLivekitEgress() != nil) != (mode == "livekit") || (cfg.GetAgoraEgress() != nil) != (mode == "agora") {
-									t.Errorf("V2 %s handshake: %v", mode, cfg)
+									t.Errorf("unexpected V2 %s handshake", mode)
+								}
+								if mode == "trtc" {
+									// Backend: sample_rate=16000, egress_type(5)=3, trtc_egress(9).room_session(1).
+									wire, err := proto.Marshal(cfg)
+									if err != nil || string(wire) != "\x08\x80\x7d\x28\x03\x4a\x08\x0a\x06"+roomSession {
+										t.Error("incorrect Prism TRTC configure wire fields")
+									}
 								}
 							}
 							if a := m.GetClientAudioInput(); a != nil {
@@ -87,7 +95,14 @@ func TestModelIsolation(t *testing.T) {
 							if cfg := m.GetClientConfigureSession(); cfg != nil {
 								tr := cfg.GetTransport()
 								if cfg.GetAudioSampleRate() != 16000 || (tr.GetLivekit() != nil) != (mode == "livekit") || (tr.GetAgora() != nil) != (mode == "agora") {
-									t.Errorf("V3 %s handshake: %v", mode, cfg)
+									t.Errorf("unexpected V3 %s handshake", mode)
+								}
+								if mode == "trtc" {
+									// Backend: destination oneof trtc(4).room_session(1).
+									wire, err := proto.Marshal(tr)
+									if err != nil || string(wire) != "\x22\x08\x0a\x06"+roomSession {
+										t.Error("incorrect Spectrum TRTC transport wire fields")
+									}
 								}
 							}
 							if x := m.GetClientSetExpression(); x != nil {
@@ -142,7 +157,13 @@ func TestModelIsolation(t *testing.T) {
 					}
 				})}
 				var session *sdk.AvatarSession
-				if v == 2 {
+				if mode == "trtc" {
+					g := sdk.ModelConfig{Transport: &sdk.TRTCTransportConfig{RoomSession: roomSession}}
+					if v == 3 {
+						g.Model = sdk.ModelSpectrum
+					}
+					session = sdk.NewAvatarSessionForModel(g, opts...)
+				} else if v == 2 {
 					switch mode {
 					case "livekit":
 						opts = append(opts, sdk.WithLiveKitEgress(&sdk.LiveKitEgressConfig{APIToken: "token", RoomName: "room"}))

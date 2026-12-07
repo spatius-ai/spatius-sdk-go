@@ -10,7 +10,7 @@ const (
 	ModelSpectrum Model = "spectrum"
 )
 
-// ModelConfig selects the avatar model and optional Spectrum output destination.
+// ModelConfig selects the avatar model and optional output destination.
 // An omitted Model selects Prism.
 type ModelConfig struct {
 	Model     Model
@@ -28,7 +28,14 @@ func (s *AvatarSession) validateModel() error {
 	if err := s.modelConfig.Model.validate(); err != nil {
 		return err
 	}
-	if s.modelConfig.Model == ModelPrism && s.modelConfig.Transport != nil {
+	if trtc, ok := s.modelConfig.Transport.(*TRTCTransportConfig); ok {
+		if err := trtc.validate(); err != nil {
+			return err
+		}
+		if s.config.LiveKitEgress != nil || s.config.AgoraEgress != nil {
+			return fmt.Errorf("TRTC transport cannot be combined with LiveKitEgress or AgoraEgress")
+		}
+	} else if s.modelConfig.Model == ModelPrism && s.modelConfig.Transport != nil {
 		return fmt.Errorf("transport requires Spectrum model")
 	}
 	if s.modelConfig.Model == ModelSpectrum && (s.config.LiveKitEgress != nil || s.config.AgoraEgress != nil) {

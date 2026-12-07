@@ -121,6 +121,7 @@ message TransportConfig {
     WebSocketTransportConfig websocket = 1;
     LiveKitTransportConfig livekit = 2;
     AgoraTransportConfig agora = 3;
+    TRTCTransportConfig trtc = 4;
   }
 }
 
@@ -138,4 +139,9 @@ message AgoraTransportConfig {
   string channel_name = 1;
   string token = 2;
   uint32 uid = 3;
+}
+
+message TRTCTransportConfig {
+  // Opaque encrypted room credential supplied by TRTC. Forward unchanged; never log it.
+  string room_session = 1;
 }

@@ -300,7 +300,7 @@ func (s *AvatarSession) start(ctx context.Context, traceContext map[string]strin
 
 	var transport *message.TransportConfig
 	var err error
-	if s.modelConfig.Transport != nil {
+	if s.modelConfig.Model == ModelSpectrum && s.modelConfig.Transport != nil {
 		transport, err = s.modelConfig.Transport.wireConfig()
 		if err != nil {
 			return "", err
@@ -466,7 +466,7 @@ func (s *AvatarSession) awaitServerConfirmSession(ctx context.Context) (string, 
 	}
 
 	if s.modelConfig.Model == ModelPrism {
-		return decodePrismConfirm(payload)
+		return s.decodePrismConfirm(payload)
 	}
 	var envelope message.Message
 	if err := proto.Unmarshal(payload, &envelope); err != nil {
@@ -495,7 +495,7 @@ func (s *AvatarSession) awaitServerConfirmSession(ctx context.Context) (string, 
 		return "", newSpectrumServerError(
 			"websocket_handshake",
 			serverErr.GetCode(),
-			serverErr.GetMessage(),
+			s.redactRoomSession(serverErr.GetMessage()),
 			serverErr.GetConnectionId(),
 			serverErr.GetReqId(),
 		)
@@ -869,7 +869,7 @@ func (s *AvatarSession) readLoop(ctx context.Context, conn *websocket.Conn) {
 			report := newSpectrumServerError(
 				"websocket_runtime",
 				serverErr.GetCode(),
-				serverErr.GetMessage(),
+				s.redactRoomSession(serverErr.GetMessage()),
 				serverErr.GetConnectionId(),
 				serverErr.GetReqId(),
 			)
@@ -901,6 +901,8 @@ func (s *AvatarSession) telemetryEgressType() string {
 		return "livekit"
 	case *AgoraTransportConfig:
 		return "agora"
+	case *TRTCTransportConfig:
+		return "trtc"
 	default:
 		return "websocket"
 	}

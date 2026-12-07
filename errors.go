@@ -103,7 +103,7 @@ func classifySpectrumServerErrorCode(serverCode string, detail string) AvatarSDK
 	case "4002":
 		return ErrorCodeSessionDurationExceeded
 	case "3", "INVALID_ARGUMENT":
-		if strings.Contains(detailText, "livekit") || strings.Contains(detailText, "agora") || strings.Contains(detailText, "egress") {
+		if strings.Contains(detailText, "livekit") || strings.Contains(detailText, "agora") || strings.Contains(detailText, "trtc") || strings.Contains(detailText, "egress") {
 			return ErrorCodeInvalidEgressConfig
 		}
 		return ErrorCodeInvalidRequest
@@ -140,7 +140,7 @@ func classifySpectrumServerErrorCode(serverCode string, detail string) AvatarSDK
 		return ErrorCodeProtocolError
 	}
 
-	if strings.Contains(detailText, "livekit_egress") || strings.Contains(detailText, "agora_egress") {
+	if strings.Contains(detailText, "livekit_egress") || strings.Contains(detailText, "agora_egress") || strings.Contains(detailText, "trtc_egress") {
 		return ErrorCodeInvalidEgressConfig
 	}
 	if strings.Contains(detailText, "missing livekit credentials") ||
@@ -161,7 +161,7 @@ func classifyServerErrorCode(serverCode string, detail string) AvatarSDKErrorCod
 
 	switch serverCode {
 	case "3", "400":
-		if strings.Contains(detailText, "livekit") || strings.Contains(detailText, "agora") || strings.Contains(detailText, "egress") {
+		if strings.Contains(detailText, "livekit") || strings.Contains(detailText, "agora") || strings.Contains(detailText, "trtc") || strings.Contains(detailText, "egress") {
 			return ErrorCodeInvalidEgressConfig
 		}
 		return ErrorCodeInvalidRequest
@@ -171,7 +171,7 @@ func classifyServerErrorCode(serverCode string, detail string) AvatarSDKErrorCod
 		return ErrorCodeInvalidEgressConfig
 	}
 
-	if strings.Contains(detailText, "livekit_egress") || strings.Contains(detailText, "agora_egress") {
+	if strings.Contains(detailText, "livekit_egress") || strings.Contains(detailText, "agora_egress") || strings.Contains(detailText, "trtc_egress") {
 		return ErrorCodeInvalidEgressConfig
 	}
 	if strings.Contains(detailText, "missing livekit credentials") ||
