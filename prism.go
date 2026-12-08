@@ -50,6 +50,16 @@ func (s *AvatarSession) sendPrismConfigureSession() error {
 		}
 	}
 
+	if trtc, ok := s.modelConfig.Transport.(*TRTCTransportConfig); ok {
+		clientConfig.EgressType = message.EgressType_EGRESS_TYPE_TRTC
+		clientConfig.TrtcEgress = &message.TRTCEgressConfig{
+			SdkAppId: trtc.SDKAppID, UserId: trtc.UserID, UserSig: trtc.UserSig,
+			RoomId: trtc.RoomID, StrRoomId: trtc.StrRoomID, Role: trtc.Role, Scene: trtc.Scene,
+			StreamId: trtc.StreamID, UserDefineRecordId: trtc.UserDefineRecordID,
+			PrivateMapKey: trtc.PrivateMapKey, BusinessInfo: trtc.BusinessInfo,
+		}
+	}
+
 	msg := &message.Message{
 		Type: message.MessageType_MESSAGE_CLIENT_CONFIGURE_SESSION,
 		Data: &message.Message_ClientConfigureSession{
@@ -63,7 +73,7 @@ func (s *AvatarSession) sendPrismConfigureSession() error {
 	return nil
 }
 
-func decodePrismConfirm(payload []byte) (string, error) {
+func (s *AvatarSession) decodePrismConfirm(payload []byte) (string, error) {
 	var envelope message.Message
 	if err := proto.Unmarshal(payload, &envelope); err != nil {
 		return "", NewAvatarSDKError(
@@ -91,7 +101,7 @@ func decodePrismConfirm(payload []byte) (string, error) {
 		return "", newServerAvatarSDKError(
 			"websocket_handshake",
 			serverErr.GetCode(),
-			serverErr.GetMessage(),
+			s.redactTRTCDetail(serverErr.GetMessage()),
 			serverErr.GetConnectionId(),
 			serverErr.GetReqId(),
 		)
@@ -171,7 +181,7 @@ func (s *AvatarSession) handlePrismMessage(payload []byte, callbacks *callbackDi
 		report := newServerAvatarSDKError(
 			"runtime",
 			serverErr.GetCode(),
-			serverErr.GetMessage(),
+			s.redactTRTCDetail(serverErr.GetMessage()),
 			serverErr.GetConnectionId(),
 			serverErr.GetReqId(),
 		)

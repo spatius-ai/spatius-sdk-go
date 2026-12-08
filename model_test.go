@@ -22,9 +22,35 @@ import (
 var _ = sdk.SessionConfig{"", "", "", false, time.Time{}, 0, 0, "", nil, nil, nil, nil, nil, "", "", "", nil, nil, nil}
 var _ = sdk.AvatarSDKError{"", "", "", "", "", ""}
 
+func ExampleTRTCTransportConfig() {
+	scene := sdk.TRTCSceneVideoCall // Explicit zero; omit Scene to use the backend default.
+	transport := &sdk.TRTCTransportConfig{
+		SDKAppID: 12345, UserID: "avatar-publisher", UserSig: "<signed-user-credential>",
+		StrRoomID: "demo-room", Scene: &scene, // Or use RoomID for a numeric room.
+	}
+	_ = sdk.NewAvatarSessionForModel(sdk.ModelConfig{Model: sdk.ModelSpectrum, Transport: transport})
+	// Use the same transport with ModelPrism for V2.
+}
+
 func TestModelIsolation(t *testing.T) {
-	for _, mode := range []string{"websocket", "livekit", "agora"} {
+	for _, mode := range []string{"websocket", "livekit", "agora", "trtc/numeric", "trtc/string"} {
 		t.Run(mode, func(t *testing.T) {
+			var trtc *sdk.TRTCTransportConfig
+			var wantTRTC string // Independent backend wire fixture; all credentials are synthetic.
+			if strings.HasPrefix(mode, "trtc/") {
+				trtc = &sdk.TRTCTransportConfig{SDKAppID: 7, UserID: "u", UserSig: " sig "}
+				wantTRTC = "\x10\x07\x1a\x01u\x22\x05 sig "
+				if mode == "trtc/numeric" {
+					trtc.RoomID = 42
+					wantTRTC += "\x28\x2a"
+				} else {
+					role, scene := sdk.TRTCRoleAnchor, sdk.TRTCSceneVideoCall
+					trtc.StrRoomID, trtc.Role, trtc.Scene = "r", &role, &scene
+					trtc.StreamID, trtc.UserDefineRecordID = "s", "d"
+					trtc.PrivateMapKey, trtc.BusinessInfo = "k", "b"
+					wantTRTC += "\x32\x01r\x38\x14\x42\x01s\x4a\x01d\x52\x01k\x5a\x01b\x60\x00"
+				}
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			var lookups atomic.Int32
@@ -68,7 +94,14 @@ func TestModelIsolation(t *testing.T) {
 							kind = int32(m.Type)
 							if cfg := m.GetClientConfigureSession(); cfg != nil {
 								if cfg.GetSampleRate() != 16000 || (cfg.GetLivekitEgress() != nil) != (mode == "livekit") || (cfg.GetAgoraEgress() != nil) != (mode == "agora") {
-									t.Errorf("V2 %s handshake: %v", mode, cfg)
+									t.Errorf("unexpected V2 %s handshake", mode)
+								}
+								if trtc != nil {
+									// Backend: sample_rate=16000, egress_type(5)=3, trtc_egress(9).
+									wire, err := proto.Marshal(cfg)
+									if err != nil || string(wire) != "\x08\x80\x7d\x28\x03\x4a"+string(byte(len(wantTRTC)))+wantTRTC {
+										t.Error("incorrect Prism TRTC configure wire fields")
+									}
 								}
 							}
 							if a := m.GetClientAudioInput(); a != nil {
@@ -87,7 +120,14 @@ func TestModelIsolation(t *testing.T) {
 							if cfg := m.GetClientConfigureSession(); cfg != nil {
 								tr := cfg.GetTransport()
 								if cfg.GetAudioSampleRate() != 16000 || (tr.GetLivekit() != nil) != (mode == "livekit") || (tr.GetAgora() != nil) != (mode == "agora") {
-									t.Errorf("V3 %s handshake: %v", mode, cfg)
+									t.Errorf("unexpected V3 %s handshake", mode)
+								}
+								if trtc != nil {
+									// Backend: destination oneof trtc(4).
+									wire, err := proto.Marshal(tr)
+									if err != nil || string(wire) != "\x22"+string(byte(len(wantTRTC)))+wantTRTC {
+										t.Error("incorrect Spectrum TRTC transport wire fields")
+									}
 								}
 							}
 							if x := m.GetClientSetExpression(); x != nil {
@@ -142,7 +182,13 @@ func TestModelIsolation(t *testing.T) {
 					}
 				})}
 				var session *sdk.AvatarSession
-				if v == 2 {
+				if trtc != nil {
+					g := sdk.ModelConfig{Transport: trtc}
+					if v == 3 {
+						g.Model = sdk.ModelSpectrum
+					}
+					session = sdk.NewAvatarSessionForModel(g, opts...)
+				} else if v == 2 {
 					switch mode {
 					case "livekit":
 						opts = append(opts, sdk.WithLiveKitEgress(&sdk.LiveKitEgressConfig{APIToken: "token", RoomName: "room"}))
