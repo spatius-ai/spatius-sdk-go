@@ -56,45 +56,6 @@ func main() {
 }
 ```
 
-## Spectrum: opening a reply
-
-Use `NewSpectrumSession` for Spectrum V3 motion. The lifecycle is the same as
-Prism: `Init`, `Start`, `SendAudio`, then `Close`. Only Spectrum has avatar
-metadata and user speech turns. After `Init`, `GetAvatarDetail(ctx)` returns
-the available emotion labels and the default emotion.
-
-```go
-session := spatius.NewSpectrumSession(spatius.SpectrumSessionConfig{
-	APIKey: apiKey, AppID: appID, AvatarID: avatarID,
-	TransportFrames: handleMotion,
-})
-if err := session.Init(ctx); err != nil { return err }
-defer session.Close()
-if _, err := session.Start(ctx); err != nil { return err }
-
-// For the default emotion, omit BeginReply and send the audio directly.
-if _, err := session.BeginReply("happy"); err != nil { return err }
-_, err := session.SendAudio(audioBytes, true)
-return err
-```
-
-`BeginReply` accepts one or more distinct labels supported by the avatar. The
-opening expression and all audio chunks share one request ID. If tracking user
-speech, call `UserSpeakStart()` when speech starts and `UserSpeakEnd()` before
-opening the reply or sending its audio.
-
-Both models deliver frames over WebSocket by default. For RTC output, pass
-`WithLiveKitEgress`, `WithAgoraEgress`, or `WithTRTCEgress` to `NewPrismSession`.
-For Spectrum, set `SpectrumSessionConfig.Transport` to a `*LiveKitTransportConfig`,
-`*AgoraTransportConfig`, or `*TRTCTransportConfig`. `Interrupt()` targets the
-latest request on either model, including after the final audio chunk.
-
-**Migrating from v1.1.0:** `AvatarSession` is an alias for `PrismSession`, and
-`NewAvatarSession(opts ...SessionOption)` still creates a Prism session. Both
-legacy names are deprecated and will be removed in v2.0.0. Existing options
-work individually with `NewPrismSession`; for a slice of options to expand
-into that constructor, use `[]PrismSessionOption`.
-
 ## Region Resolution
 
 By default the session region is `"auto"`: `Init` resolves the recommended
@@ -131,10 +92,6 @@ spatius.NewPrismSession(
 	}),
 )
 ```
-
-## Documentation
-
-Detailed usage lives in [Spatius docs](https://docs.spatius.ai/sdk-reference/go-sdk/go-sdk).
 
 ## License
 
