@@ -17,11 +17,11 @@ const (
 	// DefaultRegionRequest is the sentinel meaning "let the global bootstrap
 	// API schedule the ingress region". This is the default when the user does
 	// not pin a region; it is not a usable region by itself and is resolved in
-	// AvatarSession.Init.
+	// Init.
 	DefaultRegionRequest = "auto"
 
 	// DefaultSessionTokenTTL is the default session-token lifetime applied by
-	// NewAvatarSession when WithExpireAt is not used.
+	// either constructor when no expiration time is supplied.
 	DefaultSessionTokenTTL = time.Hour
 
 	cnRegionPrefix = "cn-"
@@ -50,7 +50,7 @@ type OggOpusEncoderConfig struct {
 	Application     OggOpusApplication
 }
 
-// SessionConfig captures the configuration used to build an AvatarSession.
+// SessionConfig captures the Prism settings accepted by the v1.1.0 options.
 type SessionConfig struct {
 	AvatarID           string
 	APIKey             string
@@ -145,7 +145,7 @@ func (cfg *SessionConfig) hasConcreteRegion() bool {
 
 // applyResolvedRegion sets a concrete region and composes any missing endpoint
 // URLs from it. Explicitly configured endpoint URLs are always preserved.
-// Called by AvatarSession.Init after "auto" region resolution, and at
+// Called by Init after "auto" region resolution, and at
 // construction time when a concrete region was given.
 func (cfg *SessionConfig) applyResolvedRegion(region string, model Model) {
 	cfg.Region = strings.TrimSpace(region)
@@ -214,7 +214,7 @@ func WithUseQueryAuth(useQueryAuth bool) SessionOption {
 }
 
 // WithExpireAt sets the expiration time of the session token. When unset,
-// NewAvatarSession defaults it to DefaultSessionTokenTTL from now.
+// NewPrismSession defaults it to DefaultSessionTokenTTL from now.
 func WithExpireAt(expireAt time.Time) SessionOption {
 	return func(cfg *SessionConfig) {
 		cfg.ExpireAt = expireAt

@@ -282,7 +282,7 @@ func TestAvatarSessionConfigNilSession(t *testing.T) {
 }
 
 func TestAvatarSessionConfigNilConfig(t *testing.T) {
-	session := &AvatarSession{config: nil}
+	session := &AvatarSession{}
 	cfg := session.Config()
 	if cfg.AvatarID != "" {
 		t.Fatal("expected empty config for nil config")
@@ -298,7 +298,7 @@ func TestAvatarSessionInitNilSession(t *testing.T) {
 }
 
 func TestAvatarSessionInitNilConfig(t *testing.T) {
-	session := &AvatarSession{config: nil}
+	session := &AvatarSession{}
 	err := session.Init(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "session config is nil") {
 		t.Fatalf("expected session config is nil error, got %v", err)
@@ -314,7 +314,7 @@ func TestAvatarSessionInitMissingConsoleEndpoint(t *testing.T) {
 	resolveRegionFunc = func(context.Context, string, string) (string, bool) { return "", false }
 	t.Cleanup(func() { resolveRegionFunc = original })
 
-	session := &AvatarSession{modelConfig: ModelConfig{Model: ModelPrism}, config: defaultSessionConfig()}
+	session := &sessionCore{modelConfig: modelConfig{Model: ModelPrism}, config: defaultSessionConfig()}
 	session.config.APIKey = "api-key"
 	session.config.ExpireAt = time.Now().Add(5 * time.Minute)
 	session.config.ConsoleEndpointURL = ""
@@ -328,10 +328,11 @@ func TestAvatarSessionInitMissingConsoleEndpoint(t *testing.T) {
 func TestAvatarSessionInitMissingExpireAt(t *testing.T) {
 	// NewAvatarSession defaults ExpireAt, so the defensive validation is only
 	// reachable with a directly-constructed session.
-	session := &AvatarSession{modelConfig: ModelConfig{Model: ModelPrism}, config: &SessionConfig{
+	session := &sessionCore{modelConfig: modelConfig{Model: ModelPrism}, config: &SessionConfig{
 		APIKey:             "api-key",
 		ConsoleEndpointURL: "https://console.test",
 	}}
+
 	err := session.Init(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "missing expireAt") {
 		t.Fatalf("expected missing expireAt error, got %v", err)
@@ -403,7 +404,7 @@ func TestAvatarSessionStartNilSession(t *testing.T) {
 }
 
 func TestAvatarSessionStartNilConfig(t *testing.T) {
-	session := &AvatarSession{config: nil}
+	session := &AvatarSession{}
 	session.sessionToken = "token"
 	_, err := session.Start(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "session config is nil") {
@@ -442,7 +443,7 @@ func TestAvatarSessionStartAlreadyStarted(t *testing.T) {
 }
 
 func TestAvatarSessionStartMissingIngressEndpoint(t *testing.T) {
-	session := &AvatarSession{modelConfig: ModelConfig{Model: ModelPrism}, config: defaultSessionConfig()}
+	session := &sessionCore{modelConfig: modelConfig{Model: ModelPrism}, config: defaultSessionConfig()}
 	session.config.AvatarID = "avatar-123"
 	session.config.AppID = "app-123"
 	session.config.IngressEndpointURL = ""

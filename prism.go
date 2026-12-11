@@ -8,7 +8,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func (s *AvatarSession) sendPrismConfigureSession() error {
+func (s *sessionCore) sendPrismConfigureSession() error {
 	if s.conn == nil {
 		return errors.New("websocket connection is not established")
 	}
@@ -73,7 +73,7 @@ func (s *AvatarSession) sendPrismConfigureSession() error {
 	return nil
 }
 
-func (s *AvatarSession) decodePrismConfirm(payload []byte) (string, error) {
+func (s *sessionCore) decodePrismConfirm(payload []byte) (string, error) {
 	var envelope message.Message
 	if err := proto.Unmarshal(payload, &envelope); err != nil {
 		return "", NewAvatarSDKError(
@@ -145,7 +145,7 @@ func prismInterrupt(reqID string) proto.Message {
 
 }
 
-func (s *AvatarSession) handlePrismMessage(payload []byte, callbacks *callbackDispatcher) {
+func (s *sessionCore) handlePrismMessage(payload []byte, callbacks *callbackDispatcher) {
 	cfg := s.config
 	var envelope message.Message
 	if err := proto.Unmarshal(payload, &envelope); err != nil {

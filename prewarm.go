@@ -3,7 +3,7 @@ package spatiussdkgo
 // Process warm-up: move connection setup off the session-start critical path.
 //
 // Prewarm performs the network work that would otherwise happen inside
-// AvatarSession.Init/Start at dispatch time:
+// Init/Start at dispatch time:
 //
 //   - resolves an "auto" region via the bootstrap API (cached process-wide for
 //     regionCacheTTL, so later Init calls skip the HTTP round trip),
@@ -99,7 +99,7 @@ func WithPrewarmTLSWarmup(enabled bool) PrewarmOption {
 }
 
 // WithPrewarmSessionTokenPrefetch toggles fetching a session token and caching
-// it so the next AvatarSession.Init with matching credentials skips the
+// it so the next Init with matching credentials skips the
 // console API round trip. It requires WithPrewarmAPIKey.
 //
 // It assumes the backend allows a token to back more than one session; keep it

@@ -72,19 +72,19 @@ func main() {
 	collector := newAnimationCollector()
 
 	// Create avatar session
-	session := spatiussdkgo.NewAvatarSessionForModel(spatiussdkgo.ModelConfig{Model: spatiussdkgo.ModelSpectrum},
-		spatiussdkgo.WithAPIKey(cfg.APIKey),
-		spatiussdkgo.WithAppID(cfg.AppID),
-		spatiussdkgo.WithUseQueryAuth(cfg.UseQueryAuth),
-		spatiussdkgo.WithRegion(cfg.Region),
-		spatiussdkgo.WithConsoleEndpointURL(cfg.ConsoleURL),
-		spatiussdkgo.WithIngressEndpointURL(cfg.IngressURL),
-		spatiussdkgo.WithAvatarID(cfg.AvatarID),
-		spatiussdkgo.WithExpireAt(time.Now().Add(sessionTTL).UTC()),
-		spatiussdkgo.WithTransportFrames(collector.transportFrame),
-		spatiussdkgo.WithOnError(collector.onError),
-		spatiussdkgo.WithOnClose(collector.onClose),
-	)
+	session := spatiussdkgo.NewSpectrumSession(spatiussdkgo.SpectrumSessionConfig{
+		APIKey:             cfg.APIKey,
+		AppID:              cfg.AppID,
+		UseQueryAuth:       cfg.UseQueryAuth,
+		Region:             cfg.Region,
+		ConsoleEndpointURL: cfg.ConsoleURL,
+		IngressEndpointURL: cfg.IngressURL,
+		AvatarID:           cfg.AvatarID,
+		ExpireAt:           time.Now().Add(sessionTTL).UTC(),
+		TransportFrames:    collector.transportFrame,
+		OnError:            collector.onError,
+		OnClose:            collector.onClose,
+	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
 	defer cancel()
