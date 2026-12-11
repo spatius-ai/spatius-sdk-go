@@ -52,16 +52,18 @@ type OggOpusEncoderConfig struct {
 
 // SessionConfig captures the Prism settings accepted by the v1.1.0 options.
 type SessionConfig struct {
-	AvatarID           string
-	APIKey             string
-	AppID              string
-	UseQueryAuth       bool // If true, send app/session credentials as URL query params (web-style auth). If false (default), send them as headers (mobile-style auth).
-	ExpireAt           time.Time
-	SampleRate         int
-	Bitrate            int
-	AudioFormat        AudioFormat
-	OggOpusEncoder     *OggOpusEncoderConfig
-	OnEncodedAudio     func(string, []byte)
+	AvatarID       string
+	APIKey         string
+	AppID          string
+	UseQueryAuth   bool // If true, send app/session credentials as URL query params (web-style auth). If false (default), send them as headers (mobile-style auth).
+	ExpireAt       time.Time
+	SampleRate     int
+	Bitrate        int
+	AudioFormat    AudioFormat
+	OggOpusEncoder *OggOpusEncoderConfig
+	OnEncodedAudio func(string, []byte)
+	// Deprecated: WebSocket animation output will be removed in v2.0.0.
+	// Use LiveKit, Agora, or TRTC egress instead.
 	TransportFrames    func([]byte, bool)
 	OnError            func(error)
 	OnClose            func()
@@ -264,6 +266,9 @@ func WithOnEncodedAudio(handler func(string, []byte)) SessionOption {
 }
 
 // WithTransportFrames registers a handler invoked when transport frames are emitted.
+//
+// Deprecated: WebSocket frame output will be removed in v2.0.0. Use
+// WithLiveKitEgress, WithAgoraEgress, or WithTRTCEgress on NewPrismSession instead.
 func WithTransportFrames(handler func([]byte, bool)) SessionOption {
 	return func(cfg *SessionConfig) {
 		if handler != nil {

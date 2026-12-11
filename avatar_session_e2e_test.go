@@ -7,9 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	message "github.com/spatius-ai/spatius-sdk-go/proto/generated/spectrum"
-	"google.golang.org/protobuf/proto"
 )
 
 // TestAvatarSessionInitEndToEnd performs an integration call against the real console API.
@@ -170,6 +167,7 @@ func TestSpectrumSessionEndToEnd(t *testing.T) {
 	consoleEndpoint := envOrSkip(t, "SPECTRUM_AVATAR_CONSOLE_ENDPOINT")
 	ingressEndpoint := envOrSkip(t, "SPECTRUM_AVATAR_INGRESS_ENDPOINT")
 	avatarID := envOrSkip(t, "SPECTRUM_AVATAR_SESSION_AVATAR_ID")
+	transport := &LiveKitTransportConfig{URL: envOrSkip(t, "SPECTRUM_LIVEKIT_URL"), Token: envOrSkip(t, "SPECTRUM_LIVEKIT_TOKEN")}
 
 	audioPath := filepath.Join("tests", "fixtures", "audio", "audio_16000.pcm")
 	audioData, err := os.ReadFile(audioPath)
@@ -179,22 +177,9 @@ func TestSpectrumSessionEndToEnd(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	frames := make(chan []byte, 32)
-	failures := make(chan error, 1)
 	session := NewSpectrumSession(SpectrumSessionConfig{APIKey: apiKey, AppID: appID, ConsoleEndpointURL: consoleEndpoint,
 		IngressEndpointURL: ingressEndpoint, AvatarID: avatarID, ExpireAt: time.Now().Add(5 * time.Minute).UTC(),
-		TransportFrames: func(data []byte, end bool) {
-			select {
-			case frames <- data:
-			case <-ctx.Done():
-			}
-		},
-		OnError: func(err error) {
-			select {
-			case failures <- err:
-			default:
-			}
-		},
+		Transport: transport,
 	})
 
 	if err := session.Init(ctx); err != nil {
@@ -218,38 +203,18 @@ func TestSpectrumSessionEndToEnd(t *testing.T) {
 		}
 	}()
 
-	reqID, err := session.SendAudio(audioData, true)
-	if err != nil {
-		t.Fatalf("SendAudio failed: %v", err)
+	// This client only sends audio and control; motion is published to LiveKit.
+	turnID, err := session.UserSpeakStart()
+	if turnID == "" || err != nil {
+		t.Fatalf("UserSpeakStart: %q, %v", turnID, err)
 	}
-	if reqID == "" {
-		t.Fatal("expected non-empty request id")
+	if id, err := session.UserSpeakEnd(); id != turnID || err != nil {
+		t.Fatalf("UserSpeakEnd: %q, %v", id, err)
 	}
-	t.Logf("sent audio with request id %q", reqID)
-
-	n := 0
-	for {
-		select {
-		case data := <-frames:
-			var envelope message.Message
-			if err := proto.Unmarshal(data, &envelope); err != nil {
-				t.Fatal(err)
-			}
-			motion := envelope.GetServerResponseMotion()
-			if motion == nil || motion.GetReqId() != reqID || motion.GetConnectionId() != connectionID || motion.GetAvatarId() != avatarID {
-				t.Fatal("motion metadata does not match the request")
-			}
-			n += len(motion.GetAnimation().GetKeyframes())
-			if motion.GetEnd() {
-				if n == 0 {
-					t.Fatal("empty motion reply")
-				}
-				return
-			}
-		case err := <-failures:
-			t.Fatal(err)
-		case <-ctx.Done():
-			t.Fatal("timed out waiting for final motion")
-		}
+	if id, err := session.SendAudio(audioData, true); id != turnID || err != nil {
+		t.Fatalf("SendAudio: %q, %v", id, err)
+	}
+	if id, err := session.Interrupt(); id != turnID || err != nil {
+		t.Fatalf("Interrupt: %q, %v", id, err)
 	}
 }

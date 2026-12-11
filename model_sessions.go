@@ -37,6 +37,8 @@ func (c *TRTCTransportConfig) applyPrism(_ *SessionConfig, model *modelConfig) {
 func WithTRTCEgress(c *TRTCTransportConfig) PrismSessionOption { return c }
 
 // NewPrismSession constructs a Prism V2 session.
+// Configure LiveKit, Agora, or TRTC egress. Omitting egress selects deprecated
+// WebSocket animation output, which will be removed in v2.0.0.
 func NewPrismSession(opts ...PrismSessionOption) *PrismSession {
 	cfg := defaultSessionConfig()
 	m := modelConfig{Model: ModelPrism}
@@ -81,9 +83,8 @@ func (s *PrismSession) Close() error { return s.core().Close() }
 // SpectrumSession streams audio using the Spectrum V3 protocol.
 type SpectrumSession struct{ *sessionCore }
 
-// SpectrumSessionConfig configures a Spectrum V3 session. A nil Transport
-// delivers motion over the WebSocket. Zero SampleRate, AudioFormat, Region
-// and ExpireAt use the SDK defaults.
+// SpectrumSessionConfig configures a Spectrum V3 session. Zero SampleRate,
+// AudioFormat, Region and ExpireAt use the SDK defaults.
 type SpectrumSessionConfig struct {
 	AvatarID           string
 	APIKey             string
@@ -95,14 +96,15 @@ type SpectrumSessionConfig struct {
 	AudioFormat        AudioFormat
 	OggOpusEncoder     *OggOpusEncoderConfig
 	OnEncodedAudio     func(string, []byte)
-	TransportFrames    func([]byte, bool)
 	OnError            func(error)
 	OnClose            func()
 	Region             string
 	ConsoleEndpointURL string
 	IngressEndpointURL string
-	Transport          TransportConfig
-	ExtraParams        map[string]string
+	// Transport is required for motion output. Init and Start reject missing
+	// or invalid LiveKit, Agora, or TRTC destinations before connecting.
+	Transport   TransportConfig
+	ExtraParams map[string]string
 }
 
 // NewSpectrumSession constructs a Spectrum V3 session. Init also loads the
@@ -118,7 +120,6 @@ func NewSpectrumSession(c SpectrumSessionConfig) *SpectrumSession {
 		cfg.AudioFormat = c.AudioFormat
 	}
 	cfg.Bitrate, cfg.OggOpusEncoder, cfg.OnEncodedAudio = c.Bitrate, c.OggOpusEncoder, c.OnEncodedAudio
-	WithTransportFrames(c.TransportFrames)(cfg)
 	WithOnError(c.OnError)(cfg)
 	WithOnClose(c.OnClose)(cfg)
 	cfg.Region, cfg.ConsoleEndpointURL, cfg.IngressEndpointURL = c.Region, c.ConsoleEndpointURL, c.IngressEndpointURL
@@ -136,7 +137,7 @@ func (s *SpectrumSession) Config() SpectrumSessionConfig {
 	return SpectrumSessionConfig{
 		AvatarID: c.AvatarID, APIKey: c.APIKey, AppID: c.AppID, UseQueryAuth: c.UseQueryAuth, ExpireAt: c.ExpireAt,
 		SampleRate: c.SampleRate, Bitrate: c.Bitrate, AudioFormat: c.AudioFormat, OggOpusEncoder: c.OggOpusEncoder,
-		OnEncodedAudio: c.OnEncodedAudio, TransportFrames: c.TransportFrames, OnError: c.OnError, OnClose: c.OnClose,
+		OnEncodedAudio: c.OnEncodedAudio, OnError: c.OnError, OnClose: c.OnClose,
 		Region: c.Region, ConsoleEndpointURL: c.ConsoleEndpointURL, IngressEndpointURL: c.IngressEndpointURL,
 		Transport: s.modelConfig.Transport, ExtraParams: c.ExtraParams,
 	}

@@ -1,6 +1,10 @@
 package spatiussdkgo
 
-import "fmt"
+import (
+	"fmt"
+
+	message "github.com/spatius-ai/spatius-sdk-go/proto/generated/spectrum"
+)
 
 // Model selects the wire protocol for a session.
 type Model string
@@ -22,17 +26,25 @@ func (g Model) validate() error {
 	return nil
 }
 
-func (s *sessionCore) validateModel() error {
+func (s *sessionCore) validatedTransport() (*message.TransportConfig, error) {
 	if err := s.modelConfig.Model.validate(); err != nil {
-		return err
+		return nil, err
+	}
+	if s.modelConfig.Model == ModelSpectrum {
+		switch t := s.modelConfig.Transport.(type) {
+		case *LiveKitTransportConfig, *AgoraTransportConfig, *TRTCTransportConfig:
+			return t.wireConfig()
+		default:
+			return nil, fmt.Errorf("Spectrum requires a LiveKit, Agora, or TRTC transport")
+		}
 	}
 	if trtc, ok := s.modelConfig.Transport.(*TRTCTransportConfig); ok {
 		if err := trtc.validate(); err != nil {
-			return err
+			return nil, err
 		}
 		if s.config.LiveKitEgress != nil || s.config.AgoraEgress != nil {
-			return fmt.Errorf("TRTC transport cannot be combined with LiveKitEgress or AgoraEgress")
+			return nil, fmt.Errorf("TRTC transport cannot be combined with LiveKitEgress or AgoraEgress")
 		}
 	}
-	return nil
+	return nil, nil
 }

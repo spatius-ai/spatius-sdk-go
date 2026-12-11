@@ -18,13 +18,6 @@ type TransportConfig interface {
 	wireConfig() (*message.TransportConfig, error)
 }
 
-// WebSocketTransportConfig delivers motion to the TransportFrames callback.
-type WebSocketTransportConfig struct{}
-
-func (*WebSocketTransportConfig) wireConfig() (*message.TransportConfig, error) {
-	return &message.TransportConfig{Destination: &message.TransportConfig_Websocket{Websocket: &message.WebSocketTransportConfig{}}}, nil
-}
-
 // LiveKitTransportConfig publishes to the room and publisher identity in Token.
 type LiveKitTransportConfig struct {
 	URL             string

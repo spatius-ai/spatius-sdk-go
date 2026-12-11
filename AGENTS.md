@@ -4,7 +4,7 @@ Guidance for coding agents working in this repository.
 
 ## What this repo is
 
-Go SDK for WebSocket-based avatar sessions, published as `github.com/spatius-ai/spatius-sdk-go`. Clients stream audio to the backend and receive Prism V2 animation frames by default or Spectrum V3 motion messages when explicitly selected. The two protobuf descriptors live in `proto/message.proto` and `proto/spectrum/spectrum.proto`.
+Go SDK for WebSocket-based avatar sessions, published as `github.com/spatius-ai/spatius-sdk-go`. Both models send audio over WebSocket. Spectrum V3 requires LiveKit, Agora, or TRTC for motion output. Prism V2 still returns animation frames over WebSocket when no egress is configured; v2.0.0 will remove that fallback. The two protobuf descriptors live in `proto/message.proto` and `proto/spectrum/spectrum.proto`.
 
 ## Layout
 

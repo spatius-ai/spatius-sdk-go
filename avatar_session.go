@@ -91,7 +91,7 @@ func (s *sessionCore) Init(ctx context.Context) error {
 		return errors.New("init avatar session: session config is nil")
 	}
 
-	if err := s.validateModel(); err != nil {
+	if _, err := s.validatedTransport(); err != nil {
 		return err
 	}
 	startedAt := time.Now()
@@ -232,10 +232,17 @@ func (s *sessionCore) Start(ctx context.Context) (string, error) {
 	}
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
+	if s.config == nil {
+		return "", errors.New("start avatar session: session config is nil")
+	}
+	transport, err := s.validatedTransport()
+	if err != nil {
+		return "", err
+	}
 	span := startSpan("avatar.session.start", s.telemetryTraceAttributes())
 	startedAt := time.Now()
 
-	connectionID, err := s.start(ctx, injectTraceContext(span))
+	connectionID, err := s.start(ctx, transport, injectTraceContext(span))
 	if err != nil {
 		recordMetric("avatar.session.start.duration",
 			float64(time.Since(startedAt).Milliseconds()),
@@ -253,16 +260,7 @@ func (s *sessionCore) Start(ctx context.Context) (string, error) {
 	return connectionID, nil
 }
 
-func (s *sessionCore) start(ctx context.Context, traceContext map[string]string) (string, error) {
-	if s == nil {
-		return "", errors.New("start avatar session: session is nil")
-	}
-	if s.config == nil {
-		return "", errors.New("start avatar session: session config is nil")
-	}
-	if err := s.validateModel(); err != nil {
-		return "", err
-	}
+func (s *sessionCore) start(ctx context.Context, transport *message.TransportConfig, traceContext map[string]string) (string, error) {
 	if s.conn != nil {
 		return "", errors.New("start avatar session: session already started")
 	}
@@ -281,14 +279,6 @@ func (s *sessionCore) start(ctx context.Context, traceContext map[string]string)
 		return "", errors.New("start avatar session: missing app ID")
 	}
 
-	var transport *message.TransportConfig
-	var err error
-	if s.modelConfig.Model == ModelSpectrum && s.modelConfig.Transport != nil {
-		transport, err = s.modelConfig.Transport.wireConfig()
-		if err != nil {
-			return "", err
-		}
-	}
 	if s.modelConfig.Model == ModelSpectrum && cfg.AudioFormat != "" && cfg.AudioFormat != AudioFormatPCMS16LE && cfg.AudioFormat != AudioFormatOggOpus {
 		return "", errors.New("unsupported audio format")
 	}
@@ -822,24 +812,6 @@ func (s *sessionCore) readLoop(ctx context.Context, conn *websocket.Conn) {
 		}
 
 		switch envelope.GetType() {
-		case message.MessageType_MESSAGE_SERVER_RESPONSE_MOTION:
-			motion := envelope.GetServerResponseMotion()
-			if motion == nil {
-				if cfg.OnError != nil {
-					callbacks.dispatch(func() {
-						cfg.OnError(&AvatarSDKError{Code: ErrorCodeProtocolError, Phase: "websocket_runtime", Message: "motion response is missing its payload"})
-					})
-				}
-				continue
-			}
-			last := motion.GetEnd()
-			s.recordAnimationTelemetry(motion.GetReqId(), last)
-			if cfg != nil && cfg.TransportFrames != nil {
-				// payload is a fresh buffer per ReadMessage and proto.Unmarshal
-				// does not retain a reference to it, so it is safe to hand to the
-				// callback as-is.
-				callbacks.dispatch(func() { cfg.TransportFrames(payload, last) })
-			}
 		case message.MessageType_MESSAGE_SERVER_ERROR:
 			serverErr := envelope.GetServerError()
 			if serverErr == nil {
@@ -1015,6 +987,10 @@ func (s *sessionCore) recordAudioSentTelemetry(reqID string, payloadBytes int64,
 	s.telemetryMu.Unlock()
 	if state != nil && end {
 		addSpanEvent(state.span, "audio.input.complete", nil)
+		if s.modelConfig.Model == ModelSpectrum {
+			// Motion goes to the RTC destination; no final frame arrives here.
+			s.finishRequestTelemetry(reqID, "audio_input_complete", nil)
+		}
 	}
 }
 

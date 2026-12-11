@@ -35,7 +35,6 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	defer cancel()
 	var lookups atomic.Int32
 	received := make(chan *message.Message, 16)
-	frames := make(chan []byte, 1)
 	failures := make(chan error, 2)
 	upgrader := websocket.Upgrader{}
 	confirm, _ := hex.DecodeString(pythonConfirm)
@@ -79,32 +78,33 @@ func TestV3ReplyLifecycle(t *testing.T) {
 			case <-ctx.Done():
 				return
 			}
-			switch {
-			case packet.GetClientConfigureSession() != nil:
+			if packet.GetClientConfigureSession() != nil {
 				_ = conn.WriteMessage(websocket.BinaryMessage, confirm)
-			case packet.GetClientAudioInput().GetEnd():
+				// A stray legacy motion envelope must not be delivered to the application.
 				_ = conn.WriteMessage(websocket.BinaryMessage, motion)
+				control, err := proto.Marshal(&message.Message{Type: message.MessageType_MESSAGE_SERVER_ERROR,
+					Data: &message.Message_ServerError{ServerError: &message.ServerError{Message: "control still active"}}})
+				if err != nil || conn.WriteMessage(websocket.BinaryMessage, control) != nil {
+					t.Error("failed to send the runtime error after motion")
+					return
+				}
 			}
 		}
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	s := NewSpectrumSession(SpectrumSessionConfig{
-		Transport: &WebSocketTransportConfig{}, ConsoleEndpointURL: server.URL + "/v1/console", IngressEndpointURL: server.URL + "/proxy/v3/driveningress?route=west&appId=old&sessionKey=old",
+		Transport: &LiveKitTransportConfig{URL: "wss://rtc.example", Token: "rtc-token"}, ConsoleEndpointURL: server.URL + "/v1/console", IngressEndpointURL: server.URL + "/proxy/v3/driveningress?route=west&appId=old&sessionKey=old",
 		Region: "us-west", AvatarID: "avatar", AppID: "app", APIKey: "key", UseQueryAuth: true,
 		ExtraParams: map[string]string{"x": "y"},
-		TransportFrames: func(b []byte, end bool) {
-			if !end {
-				t.Error("missing final flag")
-			}
-			frames <- b
-		}, OnError: func(err error) {
+		OnError: func(err error) {
 			select {
 			case failures <- err:
 			default:
 			}
 		},
 	})
+	s.config.TransportFrames = func([]byte, bool) { t.Error("Spectrum delivered a WebSocket frame") }
 	if err := s.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -116,6 +116,16 @@ func TestV3ReplyLifecycle(t *testing.T) {
 		t.Fatalf("start: %q %v", id, err)
 	}
 	defer s.Close()
+	// Callback dispatch is ordered: the error proves the read loop processed the preceding frame.
+	select {
+	case err := <-failures:
+		var report *SpectrumError
+		if !errors.As(err, &report) || report.ServerDetail != "control still active" {
+			t.Fatalf("unexpected control response: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 	read := func(kind message.MessageType) *message.Message {
 		t.Helper()
 		select {
@@ -133,7 +143,7 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	}
 	cfg := read(message.MessageType_MESSAGE_CLIENT_CONFIGURE_SESSION).GetClientConfigureSession()
 	validTrace := regexp.MustCompile(`^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$`)
-	if !validTrace.MatchString(cfg.GetTraceContext().GetTraceparent()) || cfg.GetAudioSampleRate() != 16000 || cfg.GetExtraParams()["x"] != "y" || cfg.GetTransport().GetWebsocket() == nil {
+	if !validTrace.MatchString(cfg.GetTraceContext().GetTraceparent()) || cfg.GetAudioSampleRate() != 16000 || cfg.GetExtraParams()["x"] != "y" || cfg.GetTransport().GetLivekit().GetToken() != "rtc-token" {
 		t.Fatalf("incorrect configure: %v", cfg)
 	}
 
@@ -272,13 +282,11 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	if m := read(message.MessageType_MESSAGE_CLIENT_AUDIO_INPUT).GetClientAudioInput(); !m.GetEnd() || m.GetReqId() != second {
 		t.Fatal(m)
 	}
-	select {
-	case b := <-frames:
-		if !bytes.Equal(b, motion) {
-			t.Fatal("motion callback changed the envelope")
-		}
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
+	s.telemetryMu.Lock()
+	_, waitingForMotion := s.requestTelemetry[second]
+	s.telemetryMu.Unlock()
+	if waitingForMotion {
+		t.Fatal("Spectrum request telemetry waited for a WebSocket motion frame")
 	}
 	id, err = s.Interrupt()
 	if err != nil || id != second {
@@ -335,16 +343,24 @@ func TestV3ReplyLifecycle(t *testing.T) {
 }
 
 func TestV3Transports(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request %s with invalid transport", r.URL.Path)
+	}))
+	defer server.Close()
 	for _, bad := range []TransportConfig{
+		nil, (*LiveKitTransportConfig)(nil), (*AgoraTransportConfig)(nil), (*TRTCTransportConfig)(nil),
 		&AgoraTransportConfig{ChannelName: "room", Token: "token"},
 		&AgoraTransportConfig{UID: 1, Token: "token"}, &AgoraTransportConfig{UID: 1, ChannelName: "room"},
 		&LiveKitTransportConfig{URL: "/relative", Token: "token"}, &LiveKitTransportConfig{URL: "wss://host", Token: "token", IdleTimeout: -1},
 		&LiveKitTransportConfig{URL: "wss://host"},
 	} {
-		session := NewSpectrumSession(SpectrumSessionConfig{Transport: bad, AppID: "app", AvatarID: "avatar", Region: "us-west"})
+		session := NewSpectrumSession(SpectrumSessionConfig{Transport: bad, AppID: "app", AvatarID: "avatar", APIKey: "api", ConsoleEndpointURL: server.URL, IngressEndpointURL: server.URL})
+		if err := session.Init(context.Background()); err == nil || !strings.Contains(err.Error(), "transport") {
+			t.Errorf("Init with invalid %T transport: %v", bad, err)
+		}
 		session.sessionToken = "token"
-		if _, err := session.Start(context.Background()); err == nil {
-			t.Fatal("accepted invalid transport")
+		if _, err := session.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "transport") {
+			t.Errorf("Start with invalid %T transport: %v", bad, err)
 		}
 	}
 	for _, uid := range []uint32{1, math.MaxUint32} {
