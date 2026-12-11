@@ -13,7 +13,13 @@ func TestTRTCValidationAndRedaction(t *testing.T) {
 	invalid := int32(-1)
 	for _, model := range []Model{ModelPrism, ModelSpectrum} {
 		t.Run(string(model), func(t *testing.T) {
-			nilTransport := NewAvatarSessionForModel(ModelConfig{model, (*TRTCTransportConfig)(nil)})
+			newTRTC := func(c *TRTCTransportConfig) *sessionCore {
+				if model == ModelPrism {
+					return &NewPrismSession(WithTRTCEgress(c)).sessionCore
+				}
+				return NewSpectrumSession(SpectrumSessionConfig{Transport: c}).sessionCore
+			}
+			nilTransport := newTRTC(nil)
 			if err := nilTransport.Init(context.Background()); err == nil || !strings.Contains(err.Error(), "TRTC") {
 				t.Error("nil TRTC config must fail validation")
 			}
@@ -28,19 +34,13 @@ func TestTRTCValidationAndRedaction(t *testing.T) {
 			} {
 				c := *valid
 				invalidate(&c)
-				s := NewAvatarSessionForModel(ModelConfig{model, &c})
+				s := newTRTC(&c)
 				if err := s.Init(context.Background()); err == nil || !strings.Contains(err.Error(), "TRTC") {
 					t.Errorf("%s: expected TRTC validation error", name)
 				}
 			}
-			cfg := ModelConfig{model, valid}
-			for _, opt := range []SessionOption{WithLiveKitEgress(&LiveKitEgressConfig{}), WithAgoraEgress(&AgoraEgressConfig{})} {
-				err := NewAvatarSessionForModel(cfg, opt).Init(context.Background())
-				if err == nil || !strings.Contains(err.Error(), "cannot be combined") || strings.Contains(err.Error(), valid.UserSig) {
-					t.Error("expected credential-free conflicting egress error")
-				}
-			}
-			s := NewAvatarSessionForModel(cfg)
+			s := newTRTC(valid)
+			cfg := s.modelConfig
 			attrs := s.telemetryTraceAttributes()
 			encoded, err := json.Marshal(cfg)
 			if err != nil || attrs["egress_type"] != "trtc" {
@@ -52,6 +52,12 @@ func TestTRTCValidationAndRedaction(t *testing.T) {
 				}
 			}
 		})
+	}
+	for _, opt := range []SessionOption{WithLiveKitEgress(&LiveKitEgressConfig{}), WithAgoraEgress(&AgoraEgressConfig{})} {
+		err := NewPrismSession(WithTRTCEgress(valid), opt).Init(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "cannot be combined") || strings.Contains(err.Error(), valid.UserSig) {
+			t.Error("expected credential-free conflicting egress error")
+		}
 	}
 }
 

@@ -289,6 +289,6 @@ func resolveSessionEndpoints(ctx context.Context, config *SessionConfig, model M
 // ensureRegionResolved resolves the session's "auto" region and composes its
 // endpoint URLs (see resolveSessionEndpoints). It returns the cache-hit
 // indicator.
-func (s *AvatarSession) ensureRegionResolved(ctx context.Context) *bool {
+func (s *sessionCore) ensureRegionResolved(ctx context.Context) *bool {
 	return resolveSessionEndpoints(ctx, s.config, s.modelConfig.Model)
 }

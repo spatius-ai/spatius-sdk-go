@@ -21,17 +21,14 @@ type AvatarDetail struct {
 
 // GetAvatarDetail returns the avatar metadata cached during Init.
 // Each caller owns its returned slice.
-func (s *AvatarSession) GetAvatarDetail(ctx context.Context) (AvatarDetail, error) {
-	if err := s.requireSpectrum("GetAvatarDetail"); err != nil {
-		return AvatarDetail{}, err
-	}
-	if s.config == nil {
+func (s *SpectrumSession) GetAvatarDetail(ctx context.Context) (AvatarDetail, error) {
+	if s == nil || s.sessionCore == nil || s.config == nil {
 		return AvatarDetail{}, errors.New("avatar detail: session not initialized")
 	}
 	return s.loadAvatarDetail(ctx, s.sessionToken)
 }
 
-func (s *AvatarSession) loadAvatarDetail(ctx context.Context, token string) (AvatarDetail, error) {
+func (s *sessionCore) loadAvatarDetail(ctx context.Context, token string) (AvatarDetail, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return AvatarDetail{}, err
@@ -68,7 +65,7 @@ func (s *AvatarSession) loadAvatarDetail(ctx context.Context, token string) (Ava
 	}
 }
 
-func (s *AvatarSession) fetchAvatarDetail(ctx context.Context, token string) (AvatarDetail, error) {
+func (s *sessionCore) fetchAvatarDetail(ctx context.Context, token string) (AvatarDetail, error) {
 	var d AvatarDetail
 	cfg := s.config
 	if token == "" || cfg.AppID == "" || cfg.AvatarID == "" {

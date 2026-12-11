@@ -34,15 +34,12 @@ func (p turnPhase) String() string {
 	}
 }
 
-func (s *AvatarSession) turnOrderError(call, expected string) error {
+func (s *sessionCore) turnOrderError(call, expected string) error {
 	return fmt.Errorf("%s(): state=%s, req_id=%q; %s", call, s.turnPhase, s.lastReqID, expected)
 }
 
 // UserSpeakStart starts a user turn and interrupts any previous reply.
-func (s *AvatarSession) UserSpeakStart() (string, error) {
-	if err := s.requireSpectrum("UserSpeakStart"); err != nil {
-		return "", err
-	}
+func (s *SpectrumSession) UserSpeakStart() (string, error) {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	if s.conn == nil {
@@ -70,16 +67,13 @@ func (s *AvatarSession) UserSpeakStart() (string, error) {
 }
 
 // UserSpeakEnd ends the user's speech. The expression and audio share its turn ID.
-func (s *AvatarSession) UserSpeakEnd() (string, error) {
-	if err := s.requireSpectrum("UserSpeakEnd"); err != nil {
-		return "", err
-	}
+func (s *SpectrumSession) UserSpeakEnd() (string, error) {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	if s.turnPhase != turnListening {
 		expected := "call UserSpeakStart() before ending speech"
 		if s.turnPhase == turnAwaitingExpression {
-			expected = "speech already ended; call SetExpression() or SendAudio()"
+			expected = "speech already ended; call BeginReply(labels...) or SendAudio()"
 		}
 		return "", s.turnOrderError("UserSpeakEnd", expected)
 	}
@@ -94,24 +88,20 @@ func (s *AvatarSession) UserSpeakEnd() (string, error) {
 	return s.lastReqID, nil
 }
 
-// SetExpression selects one or more emotion labels for a reply, for example
-// SetExpression("happy"). The first label drives the reply and RTC clients
-// receive all selected labels at strength 1.0. Unsupported labels return an
-// error before the reply starts.
-func (s *AvatarSession) SetExpression(labels ...string) (string, error) {
-	if err := s.requireSpectrum("SetExpression"); err != nil {
-		return "", err
-	}
+// BeginReply opens a reply using one or more emotion labels. The first label
+// drives the reply and RTC clients receive every label at strength 1.0.
+// To use the avatar's default emotion, call SendAudio without opening a reply.
+func (s *SpectrumSession) BeginReply(labels ...string) (string, error) {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	if s.turnPhase == turnListening {
-		return "", s.turnOrderError("SetExpression", "call UserSpeakEnd() first")
+		return "", s.turnOrderError("BeginReply", "call UserSpeakEnd() first")
 	}
 	if s.turnPhase == turnReplying {
-		return "", s.turnOrderError("SetExpression", "continue the reply with SendAudio()")
+		return "", s.turnOrderError("BeginReply", "continue the reply with SendAudio()")
 	}
 	if s.conn == nil {
-		return "", errors.New("set expression: websocket connection is not established")
+		return "", errors.New("begin reply: websocket connection is not established")
 	}
 	if len(labels) == 0 {
 		return "", errors.New("at least one expression is required")
@@ -129,14 +119,14 @@ func (s *AvatarSession) SetExpression(labels ...string) (string, error) {
 	}
 	for _, label := range labels {
 		if !slices.Contains(detail.AvailableEmotions, label) {
-			return "", fmt.Errorf("SetExpression(): unsupported emotion %q for avatar %q; available emotions: %q", label, s.config.AvatarID, detail.AvailableEmotions)
+			return "", fmt.Errorf("BeginReply(): unsupported emotion %q for avatar %q; available emotions: %q", label, s.config.AvatarID, detail.AvailableEmotions)
 		}
 	}
 	return s.startReply(labels...)
 }
 
 // startReply is called with turnMu held and validated labels.
-func (s *AvatarSession) startReply(labels ...string) (string, error) {
+func (s *sessionCore) startReply(labels ...string) (string, error) {
 	event := &message.ClientSetExpression{}
 	for _, label := range labels {
 		event.Expressions = append(event.Expressions, &message.Expression{Label: label, Strength: 1.0})

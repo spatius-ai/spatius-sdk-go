@@ -181,26 +181,21 @@ func TestSpectrumSessionEndToEnd(t *testing.T) {
 	defer cancel()
 	frames := make(chan []byte, 32)
 	failures := make(chan error, 1)
-	session := NewAvatarSessionForModel(ModelConfig{Model: ModelSpectrum},
-		WithAPIKey(apiKey),
-		WithAppID(appID),
-		WithConsoleEndpointURL(consoleEndpoint),
-		WithIngressEndpointURL(ingressEndpoint),
-		WithAvatarID(avatarID),
-		WithExpireAt(time.Now().Add(5*time.Minute).UTC()),
-		WithTransportFrames(func(data []byte, end bool) {
+	session := NewSpectrumSession(SpectrumSessionConfig{APIKey: apiKey, AppID: appID, ConsoleEndpointURL: consoleEndpoint,
+		IngressEndpointURL: ingressEndpoint, AvatarID: avatarID, ExpireAt: time.Now().Add(5 * time.Minute).UTC(),
+		TransportFrames: func(data []byte, end bool) {
 			select {
 			case frames <- data:
 			case <-ctx.Done():
 			}
-		}),
-		WithOnError(func(err error) {
+		},
+		OnError: func(err error) {
 			select {
 			case failures <- err:
 			default:
 			}
-		}),
-	)
+		},
+	})
 
 	if err := session.Init(ctx); err != nil {
 		t.Fatalf("Init failed: %v", err)

@@ -89,20 +89,22 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
-	s := NewAvatarSessionForModel(ModelConfig{ModelSpectrum, &WebSocketTransportConfig{}}, WithConsoleEndpointURL(server.URL+"/v1/console"), WithIngressEndpointURL(server.URL+"/proxy/v3/driveningress?route=west&appId=old&sessionKey=old"),
-		WithRegion("us-west"), WithAvatarID("avatar"), WithAppID("app"), WithAPIKey("key"), WithUseQueryAuth(true),
-		WithExtraParams(map[string]string{"x": "y"}),
-		WithTransportFrames(func(b []byte, end bool) {
+	s := NewSpectrumSession(SpectrumSessionConfig{
+		Transport: &WebSocketTransportConfig{}, ConsoleEndpointURL: server.URL + "/v1/console", IngressEndpointURL: server.URL + "/proxy/v3/driveningress?route=west&appId=old&sessionKey=old",
+		Region: "us-west", AvatarID: "avatar", AppID: "app", APIKey: "key", UseQueryAuth: true,
+		ExtraParams: map[string]string{"x": "y"},
+		TransportFrames: func(b []byte, end bool) {
 			if !end {
 				t.Error("missing final flag")
 			}
 			frames <- b
-		}), WithOnError(func(err error) {
+		}, OnError: func(err error) {
 			select {
 			case failures <- err:
 			default:
 			}
-		}))
+		},
+	})
 	if err := s.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +138,7 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	}
 
 	for _, bad := range [][]string{nil, {""}, {"calm", "calm"}} {
-		if _, err := s.SetExpression(bad...); err == nil {
+		if _, err := s.BeginReply(bad...); err == nil {
 			t.Fatal("accepted invalid expression")
 		}
 	}
@@ -168,8 +170,8 @@ func TestV3ReplyLifecycle(t *testing.T) {
 		}
 		_, err = s.SendAudio([]byte("early"), false)
 		checkOrderError(err, "SendAudio()", "state=listening", id, "UserSpeakEnd()")
-		_, err = s.SetExpression("calm")
-		checkOrderError(err, "SetExpression()", "state=listening", id, "UserSpeakEnd()")
+		_, err = s.BeginReply("calm")
+		checkOrderError(err, "BeginReply()", "state=listening", id, "UserSpeakEnd()")
 		if end, err := s.UserSpeakEnd(); err != nil || end != id {
 			t.Fatal(end, err)
 		}
@@ -196,7 +198,7 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	if lookups.Load() != 1 {
 		t.Fatal("invalid call order or malformed labels fetched avatar detail")
 	}
-	_, err = s.SetExpression("喜悦", "Calm")
+	_, err = s.BeginReply("喜悦", "Calm")
 	if err == nil {
 		t.Fatal("accepted unsupported emotion")
 	}
@@ -205,11 +207,11 @@ func TestV3ReplyLifecycle(t *testing.T) {
 			t.Fatalf("missing %q in unsupported emotion error: %v", value, err)
 		}
 	}
-	first, err := s.SetExpression("喜悦", "calm")
+	first, err := s.BeginReply("喜悦", "calm")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetExpression("calm"); err == nil {
+	if _, err := s.BeginReply("calm"); err == nil {
 		t.Fatal("accepted duplicate expression")
 	}
 	express := read(message.MessageType_MESSAGE_CLIENT_SET_EXPRESSION).GetClientSetExpression()
@@ -296,14 +298,14 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	if err != nil || third == second {
 		t.Fatal(third, err)
 	}
-	if m := read(message.MessageType_MESSAGE_CLIENT_SET_EXPRESSION).GetClientSetExpression(); m.GetReqId() != third {
+	if m := read(message.MessageType_MESSAGE_CLIENT_SET_EXPRESSION).GetClientSetExpression(); m.GetReqId() != third || len(m.Expressions) != 1 || m.Expressions[0].Label != "calm" || m.Expressions[0].Strength != 1 {
 		t.Fatal(m)
 	}
 	if m := read(message.MessageType_MESSAGE_CLIENT_AUDIO_INPUT).GetClientAudioInput(); m.GetReqId() != third || !m.GetEnd() {
 		t.Fatal(m)
 	}
 	// A new user turn supersedes a reply still receiving audio.
-	old, err := s.SetExpression("calm")
+	old, err := s.BeginReply("calm")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +341,7 @@ func TestV3Transports(t *testing.T) {
 		&LiveKitTransportConfig{URL: "/relative", Token: "token"}, &LiveKitTransportConfig{URL: "wss://host", Token: "token", IdleTimeout: -1},
 		&LiveKitTransportConfig{URL: "wss://host"},
 	} {
-		session := NewAvatarSessionForModel(ModelConfig{ModelSpectrum, bad}, WithAppID("app"), WithAvatarID("avatar"), WithRegion("us-west"))
+		session := NewSpectrumSession(SpectrumSessionConfig{Transport: bad, AppID: "app", AvatarID: "avatar", Region: "us-west"})
 		session.sessionToken = "token"
 		if _, err := session.Start(context.Background()); err == nil {
 			t.Fatal("accepted invalid transport")
@@ -366,7 +368,7 @@ func TestV3DetailRetryAndCache(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	s := NewAvatarSessionForModel(ModelConfig{Model: ModelSpectrum}, WithIngressEndpointURL(server.URL+"/v3/driveningress"), WithAvatarID("avatar"), WithAppID("app"))
+	s := NewSpectrumSession(SpectrumSessionConfig{IngressEndpointURL: server.URL + "/v3/driveningress", AvatarID: "avatar", AppID: "app"})
 	s.sessionToken = "token"
 	ctx := context.Background()
 	for _, want := range []AvatarSDKErrorCode{ErrorCodeInvalidRequest, ErrorCodeProtocolError} {
@@ -405,7 +407,7 @@ func TestV3DetailCancellationIsRetryable(t *testing.T) {
 		_, _ = w.Write([]byte(`{"availableEmotions":["calm"],"defaultEmotion":"calm"}`))
 	}))
 	defer server.Close()
-	s := NewAvatarSessionForModel(ModelConfig{Model: ModelSpectrum}, WithIngressEndpointURL(server.URL+"/v3/driveningress"), WithAppID("app"), WithAvatarID("avatar"))
+	s := NewSpectrumSession(SpectrumSessionConfig{IngressEndpointURL: server.URL + "/v3/driveningress", AvatarID: "avatar", AppID: "app"})
 	s.sessionToken = "token"
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

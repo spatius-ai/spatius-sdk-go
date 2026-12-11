@@ -132,7 +132,7 @@ func (c *TRTCTransportConfig) wireConfig() (*message.TransportConfig, error) {
 
 // Server errors reach callbacks and span events. Drop a diagnostic that echoes
 // credentials or private metadata rather than risk partially redacting it.
-func (s *AvatarSession) redactTRTCDetail(detail string) string {
+func (s *sessionCore) redactTRTCDetail(detail string) string {
 	if c, ok := s.modelConfig.Transport.(*TRTCTransportConfig); ok && c != nil {
 		for _, sensitive := range []string{c.UserSig, c.PrivateMapKey, c.BusinessInfo} {
 			if sensitive != "" && strings.Contains(detail, sensitive) {

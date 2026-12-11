@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,6 +22,16 @@ import (
 // Compile an external client's positional literals against the published 1.1.0 layout.
 var _ = sdk.SessionConfig{"", "", "", false, time.Time{}, 0, 0, "", nil, nil, nil, nil, nil, "", "", "", nil, nil, nil}
 var _ = sdk.AvatarSDKError{"", "", "", "", "", ""}
+var _ func(...sdk.SessionOption) *sdk.PrismSession = sdk.NewAvatarSession
+var _ func(*sdk.AvatarSession) sdk.SessionConfig = (*sdk.PrismSession).Config
+
+type audioSession interface {
+	Init(context.Context) error
+	Start(context.Context) (string, error)
+	SendAudio([]byte, bool) (string, error)
+	Interrupt() (string, error)
+	Close() error
+}
 
 func ExampleTRTCTransportConfig() {
 	scene := sdk.TRTCSceneVideoCall // Explicit zero; omit Scene to use the backend default.
@@ -28,8 +39,8 @@ func ExampleTRTCTransportConfig() {
 		SDKAppID: 12345, UserID: "avatar-publisher", UserSig: "<signed-user-credential>",
 		StrRoomID: "demo-room", Scene: &scene, // Or use RoomID for a numeric room.
 	}
-	_ = sdk.NewAvatarSessionForModel(sdk.ModelConfig{Model: sdk.ModelSpectrum, Transport: transport})
-	// Use the same transport with ModelPrism for V2.
+	_ = sdk.NewSpectrumSession(sdk.SpectrumSessionConfig{Transport: transport})
+	_ = sdk.NewPrismSession(sdk.WithTRTCEgress(transport))
 }
 
 func TestModelIsolation(t *testing.T) {
@@ -171,40 +182,42 @@ func TestModelIsolation(t *testing.T) {
 					t.Fatal(ctx.Err())
 				}
 			}
-			var sessions []*sdk.AvatarSession
+			var sessions []audioSession
 			var callbacks []chan []byte
 			for _, v := range []int{2, 3} {
 				output := make(chan []byte, 2)
 				callbacks = append(callbacks, output)
-				opts := []sdk.SessionOption{sdk.WithAppID("app"), sdk.WithAPIKey("key"), sdk.WithAvatarID("avatar"), sdk.WithConsoleEndpointURL(srv.URL), sdk.WithIngressEndpointURL(fmt.Sprintf("%s/v%d/driveningress", srv.URL, v)), sdk.WithTransportFrames(func(b []byte, last bool) {
+				ingress := fmt.Sprintf("%s/v%d/driveningress", srv.URL, v)
+				frames := func(b []byte, last bool) {
 					if last {
 						output <- b
 					}
-				})}
-				var session *sdk.AvatarSession
-				if trtc != nil {
-					g := sdk.ModelConfig{Transport: trtc}
-					if v == 3 {
-						g.Model = sdk.ModelSpectrum
+				}
+				var session audioSession
+				if v == 2 {
+					opts := []sdk.PrismSessionOption{sdk.WithAppID("app"), sdk.WithAPIKey("key"), sdk.WithAvatarID("avatar"), sdk.WithConsoleEndpointURL(srv.URL), sdk.WithIngressEndpointURL(ingress), sdk.WithTransportFrames(frames)}
+					if trtc != nil {
+						opts = append(opts, sdk.WithTRTCEgress(trtc))
 					}
-					session = sdk.NewAvatarSessionForModel(g, opts...)
-				} else if v == 2 {
 					switch mode {
 					case "livekit":
 						opts = append(opts, sdk.WithLiveKitEgress(&sdk.LiveKitEgressConfig{APIToken: "token", RoomName: "room"}))
 					case "agora":
 						opts = append(opts, sdk.WithAgoraEgress(&sdk.AgoraEgressConfig{ChannelName: "room", UID: 0}))
 					}
-					session = sdk.NewAvatarSession(opts...)
+					session = sdk.NewPrismSession(opts...)
 				} else {
-					g := sdk.ModelConfig{Model: sdk.ModelSpectrum}
+					g := sdk.SpectrumSessionConfig{AppID: "app", APIKey: "key", AvatarID: "avatar", ConsoleEndpointURL: srv.URL, IngressEndpointURL: ingress, TransportFrames: frames}
+					if trtc != nil {
+						g.Transport = trtc
+					}
 					switch mode {
 					case "livekit":
 						g.Transport = &sdk.LiveKitTransportConfig{URL: "wss://rtc.example", Token: "token"}
 					case "agora":
 						g.Transport = &sdk.AgoraTransportConfig{ChannelName: "room", UID: 1, Token: "token"}
 					}
-					session = sdk.NewAvatarSessionForModel(g, opts...)
+					session = sdk.NewSpectrumSession(g)
 				}
 				if err := session.Init(ctx); err != nil {
 					t.Fatal(err)
@@ -253,31 +266,23 @@ func TestModelIsolation(t *testing.T) {
 	}
 }
 
-func TestModelValidation(t *testing.T) {
-	session := sdk.NewAvatarSessionForModel(sdk.ModelConfig{}, sdk.WithRegion("us-west"))
-	if got := session.Config().IngressEndpointURL; got != sdk.NewAvatarSession(sdk.WithRegion("us-west")).Config().IngressEndpointURL || !strings.HasSuffix(got, "/v2/driveningress") {
-		t.Fatalf("omitted model resolved to %q, want Prism V2", got)
+func TestPublicModelAPI(t *testing.T) {
+	var region sdk.SessionOption = func(c *sdk.SessionConfig) { c.Region = "us-west" }
+	legacy := sdk.NewAvatarSession([]sdk.SessionOption{nil, region}...)
+	prism := sdk.NewPrismSession(region)
+	spectrum := sdk.NewSpectrumSession(sdk.SpectrumSessionConfig{Region: "us-west"})
+	if got := prism.Config().IngressEndpointURL; got != legacy.Config().IngressEndpointURL || !strings.HasSuffix(got, "/v2/driveningress") {
+		t.Fatalf("Prism endpoint = %q", got)
 	}
-	for _, s := range []*sdk.AvatarSession{
-		sdk.NewAvatarSessionForModel(sdk.ModelConfig{Model: "typo"}),
-		sdk.NewAvatarSessionForModel(sdk.ModelConfig{Model: sdk.ModelPrism, Transport: &sdk.WebSocketTransportConfig{}}),
-		sdk.NewAvatarSessionForModel(sdk.ModelConfig{Model: sdk.ModelSpectrum}, sdk.WithLiveKitEgress(&sdk.LiveKitEgressConfig{})),
-	} {
-		if err := s.Init(context.Background()); err == nil {
-			t.Error("invalid model configuration accepted")
+	if !strings.HasSuffix(spectrum.Config().IngressEndpointURL, "/v3/driveningress") {
+		t.Fatal("expected Spectrum V3 endpoint")
+	}
+	for _, name := range []string{"GetAvatarDetail", "UserSpeakStart", "UserSpeakEnd", "BeginReply", "SetExpression"} {
+		if _, ok := reflect.TypeOf(prism).MethodByName(name); ok {
+			t.Errorf("Prism unexpectedly has %s", name)
 		}
-	}
-	prism := sdk.NewAvatarSession()
-	if _, err := prism.SetExpression("happy"); err == nil {
-		t.Error("Prism accepted an expression")
-	}
-	if _, err := prism.UserSpeakStart(); err == nil {
-		t.Error("Prism accepted speech start")
-	}
-	if _, err := prism.UserSpeakEnd(); err == nil {
-		t.Error("Prism accepted speech end")
-	}
-	if _, err := prism.GetAvatarDetail(context.Background()); err == nil {
-		t.Error("Prism accepted Spectrum metadata lookup")
+		if _, ok := reflect.TypeOf(spectrum).MethodByName(name); ok != (name != "SetExpression") {
+			t.Errorf("unexpected Spectrum method set for %s", name)
+		}
 	}
 }

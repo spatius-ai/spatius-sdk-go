@@ -152,7 +152,7 @@ func (c *AnimationCollector) getFrames() [][]byte {
 
 // PooledConnection represents a pooled avatar session with its collector.
 type PooledConnection struct {
-	Session      *spatiussdkgo.AvatarSession
+	Session      *spatiussdkgo.SpectrumSession
 	Collector    *AnimationCollector
 	ConnectionID string
 	CreatedAt    time.Time
@@ -162,7 +162,7 @@ type PooledConnection struct {
 // AvatarConnectionPool manages a pool of avatar session connections.
 type AvatarConnectionPool struct {
 	poolSize      int
-	configFactory func(*AnimationCollector) []spatiussdkgo.SessionOption
+	configFactory func(*AnimationCollector) spatiussdkgo.SpectrumSessionConfig
 	sessionTTL    time.Duration
 
 	available      chan *PooledConnection
@@ -175,7 +175,7 @@ type AvatarConnectionPool struct {
 // NewAvatarConnectionPool creates a new connection pool.
 func NewAvatarConnectionPool(
 	poolSize int,
-	configFactory func(*AnimationCollector) []spatiussdkgo.SessionOption,
+	configFactory func(*AnimationCollector) spatiussdkgo.SpectrumSessionConfig,
 	sessionTTL time.Duration,
 ) *AvatarConnectionPool {
 	return &AvatarConnectionPool{
@@ -249,12 +249,12 @@ func (p *AvatarConnectionPool) Initialize(ctx context.Context) error {
 
 func (p *AvatarConnectionPool) createConnection(ctx context.Context, index int) (*PooledConnection, error) {
 	collector := newAnimationCollector()
-	opts := p.configFactory(collector)
+	cfg := p.configFactory(collector)
 
 	// Override expire_at with pool TTL
-	opts = append(opts, spatiussdkgo.WithExpireAt(time.Now().Add(p.sessionTTL).UTC()))
+	cfg.ExpireAt = time.Now().Add(p.sessionTTL).UTC()
 
-	session := spatiussdkgo.NewAvatarSessionForModel(spatiussdkgo.ModelConfig{Model: spatiussdkgo.ModelSpectrum}, opts...)
+	session := spatiussdkgo.NewSpectrumSession(cfg)
 
 	if err := session.Init(ctx); err != nil {
 		return nil, err
@@ -630,18 +630,18 @@ func main() {
 	fmt.Printf("Loaded audio file: %d bytes\n", len(audio))
 
 	// Config factory that creates session config with collector callbacks
-	configFactory := func(collector *AnimationCollector) []spatiussdkgo.SessionOption {
-		return []spatiussdkgo.SessionOption{
-			spatiussdkgo.WithAPIKey(cfg.apiKey),
-			spatiussdkgo.WithAppID(cfg.appID),
-			spatiussdkgo.WithUseQueryAuth(cfg.useQueryAuth),
-			spatiussdkgo.WithRegion(cfg.region),
-			spatiussdkgo.WithConsoleEndpointURL(cfg.consoleURL),
-			spatiussdkgo.WithIngressEndpointURL(cfg.ingressURL),
-			spatiussdkgo.WithAvatarID(cfg.avatarID),
-			spatiussdkgo.WithTransportFrames(collector.transportFrame),
-			spatiussdkgo.WithOnError(collector.onError),
-			spatiussdkgo.WithOnClose(collector.onClose),
+	configFactory := func(collector *AnimationCollector) spatiussdkgo.SpectrumSessionConfig {
+		return spatiussdkgo.SpectrumSessionConfig{
+			APIKey:             cfg.apiKey,
+			AppID:              cfg.appID,
+			UseQueryAuth:       cfg.useQueryAuth,
+			Region:             cfg.region,
+			ConsoleEndpointURL: cfg.consoleURL,
+			IngressEndpointURL: cfg.ingressURL,
+			AvatarID:           cfg.avatarID,
+			TransportFrames:    collector.transportFrame,
+			OnError:            collector.onError,
+			OnClose:            collector.onClose,
 		}
 	}
 

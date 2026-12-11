@@ -258,20 +258,19 @@ func (s *server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 
 	coll := newCollector()
 
-	session := spatiussdkgo.NewAvatarSessionForModel(spatiussdkgo.ModelConfig{Model: spatiussdkgo.ModelSpectrum},
-		spatiussdkgo.WithAPIKey(s.sdkConfig.apiKey),
-		spatiussdkgo.WithAppID(s.sdkConfig.appID),
-		spatiussdkgo.WithRegion(s.sdkConfig.region),
-		spatiussdkgo.WithConsoleEndpointURL(s.sdkConfig.consoleEndpointURL),
-		spatiussdkgo.WithIngressEndpointURL(s.sdkConfig.ingressEndpointURL),
-		spatiussdkgo.WithAvatarID(s.sdkConfig.avatarID),
-		spatiussdkgo.WithExpireAt(time.Now().Add(defaultSessionTTLMinutes*time.Minute).UTC()),
-		spatiussdkgo.WithSampleRate(req.SampleRate),
-		spatiussdkgo.WithBitrate(0),
-		spatiussdkgo.WithTransportFrames(coll.transportFrames),
-		spatiussdkgo.WithOnError(coll.onError),
-		spatiussdkgo.WithOnClose(coll.onClose),
-	)
+	session := spatiussdkgo.NewSpectrumSession(spatiussdkgo.SpectrumSessionConfig{
+		APIKey:             s.sdkConfig.apiKey,
+		AppID:              s.sdkConfig.appID,
+		Region:             s.sdkConfig.region,
+		ConsoleEndpointURL: s.sdkConfig.consoleEndpointURL,
+		IngressEndpointURL: s.sdkConfig.ingressEndpointURL,
+		AvatarID:           s.sdkConfig.avatarID,
+		ExpireAt:           time.Now().Add(defaultSessionTTLMinutes * time.Minute).UTC(),
+		SampleRate:         req.SampleRate,
+		TransportFrames:    coll.transportFrames,
+		OnError:            coll.onError,
+		OnClose:            coll.onClose,
+	})
 
 	var connectionID, reqID string
 

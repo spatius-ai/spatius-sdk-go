@@ -152,13 +152,8 @@ func TestPrewarmSessionTokenPrefetchConsumedByInit(t *testing.T) {
 
 	// The next Init with matching credentials reuses the prefetched token
 	// instead of calling the console API again.
-	session := NewAvatarSessionForModel(ModelConfig{Model: ModelSpectrum},
-		WithAPIKey("api"),
-		WithAppID("app-1"),
-		WithAvatarID("avatar"),
-		WithConsoleEndpointURL(tokenServer.URL),
-		WithIngressEndpointURL(tokenServer.URL+"/v3/driveningress"),
-	)
+	session := NewSpectrumSession(SpectrumSessionConfig{APIKey: "api", AppID: "app-1", AvatarID: "avatar",
+		ConsoleEndpointURL: tokenServer.URL, IngressEndpointURL: tokenServer.URL + "/v3/driveningress"})
 	if err := session.Init(context.Background()); err == nil || session.sessionToken != "" {
 		t.Fatalf("expected failed Init on metadata error, got %v", err)
 	}
