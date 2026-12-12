@@ -19,6 +19,7 @@ const (
 	ErrorCodeUpstreamError           AvatarSDKErrorCode = "upstreamError"
 	ErrorCodeConnectionClosed        AvatarSDKErrorCode = "connectionClosed"
 	ErrorCodeAvatarNotFound          AvatarSDKErrorCode = "avatarNotFound"
+	ErrorCodeAvatarVersionMismatch   AvatarSDKErrorCode = "avatarVersionMismatch"
 	ErrorCodeServerError             AvatarSDKErrorCode = "serverError"
 	// ErrorCodeSessionTokenExpired indicates the session token has expired.
 	ErrorCodeSessionTokenExpired AvatarSDKErrorCode = "sessionTokenExpired"
@@ -102,6 +103,8 @@ func classifySpectrumServerErrorCode(serverCode string, detail string) AvatarSDK
 		return ErrorCodeCreditsExhausted
 	case "4002":
 		return ErrorCodeSessionDurationExceeded
+	case "4012":
+		return ErrorCodeAvatarVersionMismatch
 	case "3", "INVALID_ARGUMENT":
 		if strings.Contains(detailText, "livekit") || strings.Contains(detailText, "agora") || strings.Contains(detailText, "trtc") || strings.Contains(detailText, "egress") {
 			return ErrorCodeInvalidEgressConfig
@@ -160,6 +163,8 @@ func classifyServerErrorCode(serverCode string, detail string) AvatarSDKErrorCod
 	detailText := normalizeErrorText(serverCode, detail)
 
 	switch serverCode {
+	case "4012":
+		return ErrorCodeAvatarVersionMismatch
 	case "3", "400":
 		if strings.Contains(detailText, "livekit") || strings.Contains(detailText, "agora") || strings.Contains(detailText, "trtc") || strings.Contains(detailText, "egress") {
 			return ErrorCodeInvalidEgressConfig
