@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -919,60 +920,66 @@ func TestAvatarSessionStartWithOggOpusAudioFormat(t *testing.T) {
 }
 
 func TestAvatarSessionStartHandshakeServerError(t *testing.T) {
-	upgrader := websocket.Upgrader{
-		CheckOrigin: func(r *http.Request) bool { return true },
-	}
+	for _, tt := range []struct {
+		code   int32
+		detail string
+		want   AvatarSDKErrorCode
+	}{
+		{400, "invalid configuration", ErrorCodeInvalidRequest},
+		{4012, "模型不兼容", ErrorCodeAvatarVersionMismatch},
+		{9, "avatar version mismatch", ErrorCodeUnknown},
+	} {
+		t.Run(string(tt.want), func(t *testing.T) {
+			upgrader := websocket.Upgrader{
+				CheckOrigin: func(r *http.Request) bool { return true },
+			}
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer conn.Close()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := upgrader.Upgrade(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer conn.Close()
 
-		// Read ClientConfigureSession
-		_, _, _ = conn.ReadMessage()
+				// Read ClientConfigureSession
+				_, _, _ = conn.ReadMessage()
 
-		// Send ServerError
-		errMsg := &message.Message{
-			Type: message.MessageType_MESSAGE_SERVER_ERROR,
-			Data: &message.Message_ServerError{
-				ServerError: &message.ServerError{
-					ConnectionId: "conn-123",
-					ReqId:        "req-456",
-					Code:         400,
-					Message:      "invalid configuration",
-				},
-			},
-		}
-		errData, _ := proto.Marshal(errMsg)
-		_ = conn.WriteMessage(websocket.BinaryMessage, errData)
-	}))
-	defer server.Close()
+				// Send ServerError
+				errMsg := &message.Message{
+					Type: message.MessageType_MESSAGE_SERVER_ERROR,
+					Data: &message.Message_ServerError{
+						ServerError: &message.ServerError{
+							ConnectionId: "conn-123",
+							ReqId:        "req-456",
+							Code:         tt.code,
+							Message:      tt.detail,
+						},
+					},
+				}
+				errData, _ := proto.Marshal(errMsg)
+				_ = conn.WriteMessage(websocket.BinaryMessage, errData)
+			}))
+			defer server.Close()
 
-	session := NewAvatarSession(
-		WithAvatarID("avatar-123"),
-		WithAppID("app-123"),
-		WithIngressEndpointURL(strings.Replace(server.URL, "http", "ws", 1)),
-	)
-	session.sessionToken = "token"
+			session := NewAvatarSession(
+				WithAvatarID("avatar-123"),
+				WithAppID("app-123"),
+				WithIngressEndpointURL(strings.Replace(server.URL, "http", "ws", 1)),
+			)
+			session.sessionToken = "token"
 
-	_, err := session.Start(context.Background())
-	if err == nil {
-		t.Fatal("expected error from ServerError response")
-	}
-	var sdkErr *AvatarSDKError
-	if !errors.As(err, &sdkErr) {
-		t.Fatalf("expected AvatarSDKError, got %T", err)
-	}
-	if sdkErr.Code != ErrorCodeInvalidRequest {
-		t.Fatalf("expected invalidRequest code, got %q", sdkErr.Code)
-	}
-	if sdkErr.ServerCode != "400" {
-		t.Fatalf("expected server code 400, got %q", sdkErr.ServerCode)
-	}
-	if sdkErr.Message != "invalid configuration" {
-		t.Fatalf("expected error message, got %q", sdkErr.Message)
+			_, err := session.Start(context.Background())
+			if err == nil {
+				t.Fatal("expected error from ServerError response")
+			}
+			var sdkErr *AvatarSDKError
+			if !errors.As(err, &sdkErr) {
+				t.Fatalf("expected AvatarSDKError, got %T", err)
+			}
+			if sdkErr.Code != tt.want || sdkErr.ServerCode != strconv.Itoa(int(tt.code)) || sdkErr.Message != tt.detail {
+				t.Fatalf("unexpected handshake error: %+v (server code %q)", sdkErr, sdkErr.ServerCode)
+			}
+		})
 	}
 }
 

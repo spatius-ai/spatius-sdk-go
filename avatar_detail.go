@@ -137,7 +137,18 @@ func (s *sessionCore) fetchAvatarDetail(ctx context.Context, token string) (Avat
 		return d, &AvatarSDKError{Code: ErrorCodeConnectionFailed, Phase: "avatar_detail", Message: "failed to read avatar detail"}
 	}
 	invalid := &AvatarSDKError{Code: ErrorCodeProtocolError, Phase: "avatar_detail", Message: "invalid avatar expression metadata"}
-	if json.Unmarshal(payload, &body) != nil || len(body.Errors) > 0 {
+	if json.Unmarshal(payload, &body) != nil {
+		return d, invalid
+	}
+	if len(body.Errors) > 0 {
+		var first struct{ Code, Detail string }
+		if json.Unmarshal(body.Errors[0], &first) == nil && first.Code == "AVATAR_VERSION_MISMATCH" {
+			return d, &SpectrumError{
+				AvatarSDKError: &AvatarSDKError{Code: ErrorCodeAvatarVersionMismatch, Phase: "avatar_detail", ServerCode: first.Code, Message: first.Detail},
+				HTTPStatus:     resp.StatusCode,
+				ServerDetail:   first.Detail,
+			}
+		}
 		return d, invalid
 	}
 	seen := make(map[string]bool, len(body.AvailableEmotions))

@@ -83,7 +83,7 @@ func TestV3ReplyLifecycle(t *testing.T) {
 				// A stray legacy motion envelope must not be delivered to the application.
 				_ = conn.WriteMessage(websocket.BinaryMessage, motion)
 				control, err := proto.Marshal(&message.Message{Type: message.MessageType_MESSAGE_SERVER_ERROR,
-					Data: &message.Message_ServerError{ServerError: &message.ServerError{Message: "control still active"}}})
+					Data: &message.Message_ServerError{ServerError: &message.ServerError{Code: 4012, Message: "control still active"}}})
 				if err != nil || conn.WriteMessage(websocket.BinaryMessage, control) != nil {
 					t.Error("failed to send the runtime error after motion")
 					return
@@ -120,7 +120,7 @@ func TestV3ReplyLifecycle(t *testing.T) {
 	select {
 	case err := <-failures:
 		var report *SpectrumError
-		if !errors.As(err, &report) || report.ServerDetail != "control still active" {
+		if !errors.As(err, &report) || report.Code != ErrorCodeAvatarVersionMismatch || report.ServerCode != "4012" || report.ServerDetail != "control still active" || report.Message != report.ServerDetail {
 			t.Fatalf("unexpected control response: %v", err)
 		}
 	case <-ctx.Done():
@@ -368,6 +368,43 @@ func TestV3Transports(t *testing.T) {
 		if err != nil || cfg.GetAgora().GetUid() != uid || cfg.GetAgora().GetToken() != "token" || cfg.GetAgora().GetChannelName() != "room" {
 			t.Fatal(cfg, err)
 		}
+	}
+}
+
+func TestV3DetailErrorEnvelope(t *testing.T) {
+	const mismatch = `{"status":"412","code":"AVATAR_VERSION_MISMATCH","detail":"  模型不兼容  "}`
+	for _, tt := range []struct {
+		name   string
+		status int
+		body   string
+		want   AvatarSDKErrorCode
+	}{
+		{"mismatch", 200, `{"errors":[` + mismatch + `]}`, "avatarVersionMismatch"},
+		{"legacy code and English detail", 200, `{"errors":[{"code":"FAILED_PRECONDITION","detail":"avatar version mismatch"}]}`, ErrorCodeProtocolError},
+		{"only first error counts", 200, `{"errors":[{},` + mismatch + `]}`, ErrorCodeProtocolError},
+		{"malformed error", 200, `{"errors":[{"code":"AVATAR_VERSION_MISMATCH","detail":{}}]}`, ErrorCodeProtocolError},
+		{"non-200 mismatch", 404, `{"errors":[` + mismatch + `]}`, ErrorCodeAvatarNotFound},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer server.Close()
+			s := NewSpectrumSession(SpectrumSessionConfig{IngressEndpointURL: server.URL + "/v3/driveningress", AvatarID: "avatar", AppID: "app"})
+			s.sessionToken = "token"
+			_, err := s.GetAvatarDetail(context.Background())
+			var sdk *AvatarSDKError
+			if !errors.As(err, &sdk) || sdk.Code != tt.want || sdk.Phase != "avatar_detail" {
+				t.Fatalf("unexpected avatar detail error: %v", err)
+			}
+			if tt.want == ErrorCodeAvatarVersionMismatch {
+				var report *SpectrumError
+				if !errors.As(err, &report) || report.HTTPStatus != 200 || report.ServerCode != "AVATAR_VERSION_MISMATCH" || report.ServerDetail != "  模型不兼容  " || report.Message != report.ServerDetail {
+					t.Fatalf("wrong mismatch diagnostics: %#v", report)
+				}
+			}
+		})
 	}
 }
 
