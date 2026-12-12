@@ -372,7 +372,7 @@ func TestV3Transports(t *testing.T) {
 }
 
 func TestV3DetailErrorEnvelope(t *testing.T) {
-	const mismatch = `{"status":"412","code":"AVATAR_VERSION_MISMATCH","detail":"  模型不兼容  "}`
+	const mismatch = `{"status":"412","code":"AVATAR_VERSION_MISMATCH","detail":"  detail from backend  "}`
 	for _, tt := range []struct {
 		name   string
 		status int
@@ -400,7 +400,7 @@ func TestV3DetailErrorEnvelope(t *testing.T) {
 			}
 			if tt.want == ErrorCodeAvatarVersionMismatch {
 				var report *SpectrumError
-				if !errors.As(err, &report) || report.HTTPStatus != 200 || report.ServerCode != "AVATAR_VERSION_MISMATCH" || report.ServerDetail != "  模型不兼容  " || report.Message != report.ServerDetail {
+				if !errors.As(err, &report) || report.HTTPStatus != 200 || report.ServerCode != "AVATAR_VERSION_MISMATCH" || report.ServerDetail != "  detail from backend  " || report.Message != report.ServerDetail {
 					t.Fatalf("wrong mismatch diagnostics: %#v", report)
 				}
 			}

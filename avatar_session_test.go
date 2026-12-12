@@ -926,7 +926,7 @@ func TestAvatarSessionStartHandshakeServerError(t *testing.T) {
 		want   AvatarSDKErrorCode
 	}{
 		{400, "invalid configuration", ErrorCodeInvalidRequest},
-		{4012, "模型不兼容", ErrorCodeAvatarVersionMismatch},
+		{4012, "detail from backend", ErrorCodeAvatarVersionMismatch},
 		{9, "avatar version mismatch", ErrorCodeUnknown},
 	} {
 		t.Run(string(tt.want), func(t *testing.T) {
